@@ -1,0 +1,54 @@
+# Claim lifecycle rules (data, not code). Loaded into the database on every start; this file wins.
+# Every transition notifies the customer, including Under Assessment (deliberate deviation from Appendix A).
+# `note` is customer-facing and required when moving to Rejected or Awaiting Documents.
+initial:
+  status: Lodged
+  templateKey: claim-lodged
+
+statuses:
+  - code: Lodged
+    displayName: Lodged
+    customerMessage: "We've received your claim and it is in the queue."
+    nextSteps: "An adjuster will pick it up and start reviewing it shortly."
+    terminal: false
+  - code: Under Assessment
+    displayName: Under Assessment
+    customerMessage: "An adjuster is reviewing your claim."
+    nextSteps: "We'll contact you if we need anything else. You don't need to do anything right now."
+    terminal: false
+  - code: Awaiting Documents
+    displayName: Awaiting Documents
+    customerMessage: "We need more information from you to continue."
+    nextSteps: "Please send the documents described below. We'll resume the review as soon as they arrive."
+    terminal: false
+  - code: Approved
+    displayName: Approved
+    customerMessage: "Good news: your claim has been approved."
+    nextSteps: "We're arranging settlement or repair and will update you at the next step."
+    terminal: false
+  - code: Repair in Progress
+    displayName: Repair in Progress
+    customerMessage: "Our repair partner is carrying out the work."
+    nextSteps: "We'll let you know when the repair is finished and the claim is settled."
+    terminal: false
+  - code: Settled
+    displayName: Settled
+    customerMessage: "Your claim is settled and payment has been made."
+    nextSteps: "No further action is needed. Thank you for your patience."
+    terminal: true
+  - code: Rejected
+    displayName: Rejected
+    customerMessage: "Your claim has been declined."
+    nextSteps: "The reason is shown below. If you disagree, please contact us."
+    terminal: true
+
+transitions:
+  - { from: Lodged,             to: Under Assessment,   requiresNote: false, notifyCustomer: true, templateKey: under-assessment }
+  - { from: Lodged,             to: Rejected,           requiresNote: true,  notifyCustomer: true, templateKey: rejected }
+  - { from: Under Assessment,   to: Awaiting Documents, requiresNote: true,  notifyCustomer: true, templateKey: awaiting-documents }
+  - { from: Under Assessment,   to: Approved,           requiresNote: false, notifyCustomer: true, templateKey: approved }
+  - { from: Under Assessment,   to: Rejected,           requiresNote: true,  notifyCustomer: true, templateKey: rejected }
+  - { from: Awaiting Documents, to: Under Assessment,   requiresNote: false, notifyCustomer: true, templateKey: under-assessment }
+  - { from: Approved,           to: Repair in Progress, requiresNote: false, notifyCustomer: true, templateKey: repair-in-progress }
+  - { from: Approved,           to: Settled,            requiresNote: false, notifyCustomer: true, templateKey: settled }
+  - { from: Repair in Progress, to: Settled,            requiresNote: false, notifyCustomer: true, templateKey: settled }

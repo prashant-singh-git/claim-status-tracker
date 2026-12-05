@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Ports: backend 8080, vendor-stub 9090, adjuster-ui 5173, tracker-ui 5174. Adjuster identity: header `X-Adjuster-Id`; missing/blank → 400 `ACTOR_REQUIRED`.
-- **Docker is the only host requirement; all building and testing runs in containers** (Docker Desktop must be running). Tooling services in `docker-compose.yml` (profile `tools`, repo mounted at `/workspace`): `maven` (`maven:3.9-eclipse-temurin-17`, named volume `m2` for the cache) → `docker compose run --rm maven mvn -B -pl <module> test`; `node-adjuster` / `node-tracker` (`node:22`, app dir mounted, named volume for `node_modules`) → `docker compose run --rm node-adjuster npm run test -- --run`. Runtime services: `backend` (multi-stage Dockerfile: Maven build → `eclipse-temurin:17-jre`; env `APP_VENDORBASEURL=http://vendor-stub:9090`, `APP_TRACKERBASEURL=http://localhost:5174`; named volume `claims-data` for the H2 file), `vendor-stub`, `adjuster-ui` and `tracker-ui` (Node build → nginx; API base `http://localhost:8080` baked in via build arg `VITE_API_BASE`). One start command: `docker compose up --build`. Backend tests need no Docker-in-Docker (H2 is in-process).
+- **Everything builds, tests and runs on the host (no Docker: the daemon was unavailable; the machine has Java 17, Maven 3.6.3, Node 22).** Backend/stub tests: `mvn -B -pl <module> test` from the repo root; UI tests: `npm --prefix <adjuster-ui|tracker-ui> run test -- --run`. Start path: `run-all.ps1` (PowerShell) and `run-all.sh` start backend, vendor-stub and both UIs; env `APP_VENDORBASEURL=http://localhost:9090`, `APP_TRACKERBASEURL=http://localhost:5174`; H2 file under `./data`.
 - `Idempotency-Key` = the notification's id, identical on every retry. Vendor stub: 202 + message id; ~20% 503; 200 ms–3 s latency; 5 req/s then 429 + `Retry-After`; keys remembered 24 h.
 - Our limiter ≤ 4 req/s; vendor request timeout 5 s; backoff base 5 s ×2^n ±20% jitter, cap 1 h; give up at 15 attempts or 12 h after creation (always < 24 h); lease 30 s; poll 1 s.
 - `note` is required (non-blank) for transitions to **Rejected** and to **Awaiting Documents**; it is customer-facing.
@@ -51,8 +51,7 @@ backend/src/main/java/com/insuretech/claims/
 backend/src/main/resources/  application.yml, lifecycle.yml, templates/<templateKey>.<channel>.txt
 vendor-stub/                 separate Spring Boot app + static/index.html (vendor UI)
 adjuster-ui/  tracker-ui/    Vite React TS apps
-docker-compose.yml           tooling + runtime services
-backend/Dockerfile  vendor-stub/Dockerfile  adjuster-ui/Dockerfile  tracker-ui/Dockerfile
+run-all.ps1  run-all.sh      start everything on the host
 docs/  README.md
 ```
 
@@ -69,18 +68,18 @@ docs/  README.md
 
 ### Task 2: Backend scaffold + lifecycle rules as data (spec §6)
 
-**Files:** Create `docker-compose.yml` (the `maven` tooling service and the `backend` service), `backend/Dockerfile`, parent `pom.xml`, `backend/pom.xml`, `ClaimsApplication`, `AppProperties`, `CorsConfig` (allow `http://localhost:5173`, `:5174`, header `X-Adjuster-Id`, `X-Correlation-Id`), `application.yml` (H2 `jdbc:h2:file:./data/claims;MODE=PostgreSQL`, `ddl-auto=update`), `lifecycle.yml`, rules package. Test: `rules/LifecycleRulesTest`, `rules/LifecycleSeederTest`.
+**Files:** Create parent `pom.xml`, `backend/pom.xml`, `ClaimsApplication`, `AppProperties`, `CorsConfig` (allow `http://localhost:5173`, `:5174`, header `X-Adjuster-Id`, `X-Correlation-Id`), `application.yml` (H2 `jdbc:h2:file:./data/claims;MODE=PostgreSQL`, `ddl-auto=update`), `lifecycle.yml`, rules package. Test: `rules/LifecycleRulesTest`, `rules/LifecycleSeederTest`.
 
 **Interfaces — Produces:**
-- `record TransitionRule(String from, String to, boolean requiresNote, boolean notify, String templateKey)`
+- `record TransitionRule(String from, String to, boolean requiresNote, boolean notifyCustomer, String templateKey)`
 - `LifecycleRules`: `Optional<TransitionRule> find(String from, String to)`, `List<TransitionRule> allowedFrom(String status)`, `boolean isKnownStatus(String)`, `StatusDef status(String code)`, `String initialStatus()` (= "Lodged"), `String initialTemplateKey()`.
-- Entity `StatusDef(code, displayName, customerMessage, nextSteps, terminal)`; entity `StatusTransition(id, fromStatus, toStatus, requiresNote, notify, templateKey)`.
-- `lifecycle.yml`: `initial: {status, templateKey}`, `statuses: [{code, displayName, customerMessage, nextSteps, terminal}]`, `transitions: [{from, to, requiresNote, notify, templateKey}]` containing exactly the §14a rules with `notify: true` everywhere; template keys `claim-lodged, under-assessment, awaiting-documents, approved, repair-in-progress, settled, rejected`. `customerMessage`/`nextSteps` are plain-language strings per status.
+- Entity `StatusDef(code, displayName, customerMessage, nextSteps, terminal)`; entity `StatusTransition(id, fromStatus, toStatus, requiresNote, notifyCustomer, templateKey)`.
+- `lifecycle.yml`: `initial: {status, templateKey}`, `statuses: [{code, displayName, customerMessage, nextSteps, terminal}]`, `transitions: [{from, to, requiresNote, notifyCustomer, templateKey}]` containing exactly the §14a rules with `notifyCustomer: true` everywhere; template keys `claim-lodged, under-assessment, awaiting-documents, approved, repair-in-progress, settled, rejected`. `customerMessage`/`nextSteps` are plain-language strings per status.
 
 - [ ] **Step 1: Write failing tests** — `LifecycleRulesTest`: `allowedFrom_lodged_returnsUnderAssessmentAndRejected`; `awaitingDocuments_onlyExitIsUnderAssessment`; `terminalStatuses_haveNoExits` (Rejected, Settled); `noteRequired_forRejectedAndAwaitingDocumentsOnly` (assert the set of `to` values with `requiresNote`); `everyTransition_notifies`. `LifecycleSeederTest`: `seeding_isIdempotent` (run twice, counts unchanged); `fileWinsOverEditedRow` (set a row's `notify=false`, reseed, assert true); `startupValidator_failsWhenClaimHasUnknownStatus` (assert `IllegalStateException`).
-- [ ] **Step 2:** `docker compose run --rm maven mvn -B -pl backend test` → FAIL (classes missing).
+- [ ] **Step 2:** `mvn -B -pl backend test` → FAIL (classes missing).
 - [ ] **Step 3: Implement** the Produces above. `LifecycleSeeder` is an `ApplicationRunner` (`@Order(1)`) upserting by key; `StartupValidator` (`@Order(3)`) throws if any claim status is not in `statuses`. Parse YAML with Jackson YAML.
-- [ ] **Step 4:** same command → PASS, and `docker compose build backend` succeeds. **Step 5: Commit** `feat(backend): scaffold and lifecycle rules as data`.
+- [ ] **Step 4:** same command → PASS, and `mvn -B -pl backend package -DskipTests` builds the jar. **Step 5: Commit** `feat(backend): scaffold and lifecycle rules as data`.
 
 ### Task 3: Claims, customers, seed data, read API (spec §7, §10)
 
@@ -123,12 +122,12 @@ Order of checks: actor → claim exists → `version` equals current else `Versi
 
 ### Task 6: Vendor stub app (spec §10, Appendix B)
 
-**Files:** Create `vendor-stub/Dockerfile` (+ `vendor-stub` compose service), `vendor-stub/pom.xml`, `VendorStubApplication`, `StubProperties` (`failureRate=0.2, minLatencyMs=200, maxLatencyMs=3000, rateLimitPerSec=5, idempotencyTtlHours=24`), `MessageController`, `AdminController`, `static/index.html`. Test: `MessageControllerTest`.
+**Files:** Create `vendor-stub/pom.xml` (and add the module to the parent pom), `VendorStubApplication`, `StubProperties` (`failureRate=0.2, minLatencyMs=200, maxLatencyMs=3000, rateLimitPerSec=5, idempotencyTtlHours=24`), `MessageController`, `AdminController`, `static/index.html`. Test: `MessageControllerTest`.
 
 **Interfaces — Produces:** `POST /messages` `{recipient, channel, template, payload}` + optional header `Idempotency-Key` → `202 {"messageId":"..."}`. Check order: rate limit (429 + `Retry-After: 1`) → idempotency lookup (hit → original id, no new record) → failure roll (503) → latency sleep → store + 202. `GET /admin/messages` (newest first: id, receivedAt, idempotencyKey, recipient, channel, template, payload), `PUT /admin/config` (failureRate, latency range), `POST /admin/reset`. Runs on 9090. `index.html`: vanilla JS polling `/admin/messages` every 2 s, controls for failure rate and latency.
 
 - [ ] **Step 1: Write failing tests** (properties set `failureRate=0`, latency 0 unless stated): `accepts_returns202_withMessageId`; `sameIdempotencyKey_returnsOriginalId_andStoresOnce`; `differentKeys_storeSeparately`; `failureRate1_returns503_andDoesNotStore`; `retryWithSameKeyAfter503_succeeds_whenFailureRateDropped`; `sixthCallWithinOneSecond_returns429_withRetryAfter`; `idempotencyKeyExpiresAfter24h` (inject `Clock`); `adminMessages_listsStoredMessages`.
-- [ ] **Step 2:** `docker compose run --rm maven mvn -B -pl vendor-stub test` → FAIL. **Step 3:** implement. **Step 4:** PASS; smoke: `docker compose up --build vendor-stub`, open `http://localhost:9090/` and confirm the page loads. **Step 5: Commit** `feat(vendor-stub): vendor stub with idempotency, failures, rate limit and UI`.
+- [ ] **Step 2:** `mvn -B -pl vendor-stub test` → FAIL. **Step 3:** implement. **Step 4:** PASS; smoke: `mvn -pl vendor-stub spring-boot:run`, open `http://localhost:9090/` and confirm the page loads. **Step 5: Commit** `feat(vendor-stub): vendor stub with idempotency, failures, rate limit and UI`.
 
 ### Task 7: Vendor client port and HTTP adapter (spec §4, §9)
 
@@ -173,16 +172,16 @@ Order of checks: actor → claim exists → `version` equals current else `Versi
 **Interfaces — Produces:** `CorrelationIdFilter` reads or generates `X-Correlation-Id`, sets MDC `correlationId`, echoes the response header; history rows and vendor calls carry it (the dispatcher restores it from the history row's `correlationId`). `PiiMasker.mask(String)`: `priya.n@example.com` → `p***@example.com`; `+15550000001` → `***0001`.
 
 - [ ] **Step 1: Write failing tests:** `generatesIdWhenMissing_andEchoesIt`; `reusesIncomingId`; `statusChange_storesCorrelationIdInHistory`; `masksEmailAndPhone`; `dispatcherLogs_neverContainFullEmailOrPhone` (run a dispatch pass for CLM-1001, assert captured output has neither `priya.n@example.com` nor `+15550000001` but does contain the notification id).
-- [ ] **Step 2:** FAIL. **Step 3:** implement. **Step 4:** PASS (full `docker compose run --rm maven mvn -B test`). **Step 5: Commit** `feat(backend): correlation ids and PII-safe logging`.
+- [ ] **Step 2:** FAIL. **Step 3:** implement. **Step 4:** PASS (full `mvn -B test`). **Step 5: Commit** `feat(backend): correlation ids and PII-safe logging`.
 
 ### Task 11: adjuster-ui scaffold, list, search, new claim (spec §11)
 
-**Files:** Create `adjuster-ui/` (scaffold inside the container: `docker compose run --rm node-adjuster npm create vite@latest . -- --template react-ts`; add `adjuster-ui/Dockerfile`, the `node-adjuster` and `adjuster-ui` compose services; add Vitest, `@testing-library/react`, `@testing-library/user-event`, `jsdom`), `src/api.ts`, `src/components/{ClaimList,NewClaimForm,ErrorBanner,ActorBar}.tsx`, `src/App.tsx`. Test: `src/components/ClaimList.test.tsx`, `NewClaimForm.test.tsx`.
+**Files:** Create `adjuster-ui/` (scaffold: `npm create vite@latest adjuster-ui -- --template react-ts`; add Vitest, `@testing-library/react`, `@testing-library/user-event`, `jsdom`), `src/api.ts`, `src/components/{ClaimList,NewClaimForm,ErrorBanner,ActorBar}.tsx`, `src/App.tsx`. Test: `src/components/ClaimList.test.tsx`, `NewClaimForm.test.tsx`.
 
 **Interfaces — Produces (`src/api.ts`):** typed functions `listClaims(q)`, `getClaim(id)`, `createClaim(body)`, `changeStatus(id, {toStatus, note, version})`, `retryNotification(id)`, `listAlerts()`, `ackAlert(id)`; all send `X-Adjuster-Id` from `ActorBar` (stored in `localStorage`, default empty and blocks mutations until set) and surface `ApiError` (`code`, `message`, `current`). State management: component state + a small `useAsync` hook, no global store (server state is small; reasoned in README).
 
 - [ ] **Step 1: Write failing tests:** `ClaimList_showsLoadingThenRows`; `ClaimList_showsErrorBannerWithRetry_whenApiFails`; `ClaimList_filtersBySearchTerm` (debounced call with `q`); `ClaimList_showsAlertBadge_forClaimsWithOpenAlerts`; `NewClaimForm_requiresName_andShowsValidationError`; `NewClaimForm_submitsAndNavigatesToNewClaim`.
-- [ ] **Step 2:** `docker compose run --rm node-adjuster npm run test -- --run` → FAIL. **Step 3:** implement. **Step 4:** PASS. **Step 5: Commit** `feat(adjuster-ui): scaffold, claim list, search and new claim`.
+- [ ] **Step 2:** `npm --prefix adjuster-ui run test -- --run` → FAIL. **Step 3:** implement. **Step 4:** PASS. **Step 5: Commit** `feat(adjuster-ui): scaffold, claim list, search and new claim`.
 
 ### Task 12: adjuster-ui claim detail and status change
 
@@ -195,7 +194,7 @@ Order of checks: actor → claim exists → `version` equals current else `Versi
 
 ### Task 13: tracker-ui (spec §11)
 
-**Files:** Create `tracker-ui/` (scaffold and test via the `node-tracker` service as in Task 11; add `tracker-ui/Dockerfile` and the `tracker-ui` compose service; Vite React TS + Vitest + RTL + `vitest-axe`), `src/useTracker.ts`, `src/components/{Stepper,StatusCard,ErrorBanner}.tsx`, `src/App.tsx`. Test: `useTracker.test.tsx`, `Stepper.test.tsx`, `App.a11y.test.tsx`.
+**Files:** Create `tracker-ui/` (scaffold as in Task 11; Vite React TS + Vitest + RTL + `vitest-axe`), `src/useTracker.ts`, `src/components/{Stepper,StatusCard,ErrorBanner}.tsx`, `src/App.tsx`. Test: `useTracker.test.tsx`, `Stepper.test.tsx`, `App.a11y.test.tsx`.
 
 **Behaviour:** code read from `location.pathname` (`/ABCD234EFG56`). `useTracker(code)`: fetch `GET /api/track/{code}`; open `EventSource(.../events)`; on `changed` refetch; on `EventSource` error fall back to polling every 30 s and retry the stream; expose `{data, error, lastUpdated, loading}`. Stepper = ordered list: Lodged → Under Assessment → Approved → Repair in Progress → Settled, current step `aria-current="step"`; Awaiting Documents and Rejected shown as a callout instead of a step. Status text, next steps and the customer note are plain language. `aria-live="polite"` region announces updates. Colours ≥ 4.5:1, visible focus. Unknown code → friendly "We can't find that claim" page.
 
@@ -204,10 +203,10 @@ Order of checks: actor → claim exists → `version` equals current else `Versi
 
 ### Task 14: Docs, run scripts, end-to-end verification
 
-**Files:** Create `docs/api/openapi.yaml`, `docs/data-model.md`, `docs/adr/0001-transactional-outbox.md`, `docs/adr/0002-lifecycle-rules-as-data.md`, `docs/design-review.md` (placeholder: "Blocked — Appendix C not provided by CECI"); Modify `README.md`, `docs/AI_JOURNAL.md` (add reflection section on pace/quality and AI errors caught).
+**Files:** Create `run-all.ps1`, `run-all.sh`, `docs/api/openapi.yaml`, `docs/data-model.md`, `docs/adr/0001-transactional-outbox.md`, `docs/adr/0002-lifecycle-rules-as-data.md`, `docs/design-review.md` (placeholder: "Blocked — Appendix C not provided by CECI"); Modify `README.md`, `docs/AI_JOURNAL.md` (add reflection section on pace/quality and AI errors caught).
 
 - [ ] **Step 1:** Write `openapi.yaml` for every endpoint in spec §10 including error shapes and `Idempotency-Key`/`X-Adjuster-Id`; state ownership (backend squad) and the additive-evolution/versioned-path rule.
 - [ ] **Step 2:** `data-model.md` (tables, keys, `version`, statuses as names in audit). ADRs: **0001** outbox, rejected alternatives in-memory/`@Async` queue (loses on crash) and broker (production direction); **0002** rules as data, rejected hardcoded enum and workflow engine.
-- [ ] **Step 3:** README: how to run (prerequisite: Docker Desktop running; one command `docker compose up --build`; URLs for the four apps), how to run tests (the `maven`, `node-adjuster`, `node-tracker` commands from Global Constraints), key decisions and tech justifications (Spring Boot because Java 17/Maven were available; H2 vs SQLite; React; SSE vs polling), production notes (broker relay, Postgres, `FOR UPDATE SKIP LOCKED`, per-claim ordering), known gaps (Awaiting Documents dead end, bulk import, no auth, no circuit breaker, no rate limiting on tracker, webhook stretch, `IN_APP` channel, admin rules screen), next steps in priority order.
-- [ ] **Step 4: Verify end to end** (record the output): all Maven tests green and both UI suites green (via the compose tooling services); `docker compose up --build` from a clean state, then walk through: CLM-1001 → Under Assessment (vendor UI shows email + SMS messages, retries visible after a 503 and the same idempotency key reused); CLM-1002 in two browser tabs (second gets the conflict banner); CLM-1003 → Under Assessment shows an open `NO_CONTACT` alert; tracker for CLM-1001 updates live without refresh, then falls back to polling when the backend is stopped.
+- [ ] **Step 3:** README: how to run (prerequisites Java 17, Maven, Node 22; `run-all.ps1` / `run-all.sh`; URLs for the four apps), how to run tests (the `mvn` and `npm --prefix` commands from Global Constraints), key decisions and tech justifications (Spring Boot because Java 17/Maven were available; H2 vs SQLite; React; SSE vs polling), production notes (broker relay, Postgres, `FOR UPDATE SKIP LOCKED`, per-claim ordering), known gaps (Awaiting Documents dead end, bulk import, no auth, no circuit breaker, no rate limiting on tracker, webhook stretch, `IN_APP` channel, admin rules screen), next steps in priority order.
+- [ ] **Step 4: Verify end to end** (record the output): all Maven tests green and both UI suites green; start everything with `run-all` from a clean checkout, then walk through: CLM-1001 → Under Assessment (vendor UI shows email + SMS messages, retries visible after a 503 and the same idempotency key reused); CLM-1002 in two browser tabs (second gets the conflict banner); CLM-1003 → Under Assessment shows an open `NO_CONTACT` alert; tracker for CLM-1001 updates live without refresh, then falls back to polling when the backend is stopped.
 - [ ] **Step 5: Commit** `docs: API contract, data model, ADRs, README and run scripts`.

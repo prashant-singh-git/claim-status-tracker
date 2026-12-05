@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Project-only Maven settings: resolve from Maven Central (the user's ~/.m2 mirror, an internal
+     Archiva server, was unreachable). Used via .mvn/maven.config; the user's own settings are untouched. -->
+<settings>
+  <localRepository>${user.home}/.m2/repository</localRepository>
+</settings>

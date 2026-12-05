@@ -28,3 +28,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** I questioned why audit row and notification must share a transaction (kept the two-step flow, outbox write atomic). I asked for the lifecycle to be configurable rather than hardcoded.
 **Overrode:** The AI defaulted to a polling tracker and a hardcoded notify-table from the brief. I decided every status change notifies (deviating from Appendix A), the tracker is a separate app and updates by push, and Docker is used for build and test.
 **AI mistake caught:** It had silently filled in several requirements (tracking code, polling interval, CLM-1003 handling) as if they were decided. I called these out and they are now labelled as assumptions in the design doc.
+
+### 03: Task 2, backend scaffold and lifecycle rules as data  (2026-12-05, Claude Code)
+**Asked:** Implement Task 2 of the plan test-first: Spring Boot scaffold, rules tables seeded from `lifecycle.yml`, `LifecycleRules` API.
+**Accepted:** Upsert-by-key seeding where the file wins; rules read from the database on every call (tiny tables, no cache).
+**Challenged:** I asked to run everything on the host JVM when the Docker daemon would not start. Maven then failed because `~/.m2/settings.xml` mirrors all downloads to an unreachable internal server; I chose a project-only settings file pointing at Maven Central rather than touching global settings.
+**Overrode:** Plan said Docker for builds; changed to host Maven/Node.
+**AI mistake caught:** (1) The plan's `record TransitionRule(..., boolean notify, ...)` is not valid Java (a record component cannot be called `notify`); renamed to `notifyCustomer`. (2) The AI's own test asserted 10 transitions while Appendix A has 9; the RED/GREEN run exposed the miscount and the test, not the data, was fixed.
