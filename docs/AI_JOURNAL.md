@@ -26,7 +26,7 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Asked:** Brainstorm the requirements actor by actor, then write the design.
 **Accepted:** Transactional outbox, rules-as-data, per-claim notification ordering, SSE for the tracker.
 **Challenged:** I questioned why audit row and notification must share a transaction (kept the two-step flow, outbox write atomic). I asked for the lifecycle to be configurable rather than hardcoded.
-**Overrode:** The AI defaulted to a polling tracker and a hardcoded notify-table from the brief. I decided every status change notifies (deviating from Appendix A), the tracker is a separate app and updates by push, and Docker is used for build and test.
+**Overrode:** The AI defaulted to a polling tracker and a hardcoded notify-table from the brief. I decided every status change notifies (deviating from Appendix A), the tracker is a separate app and updates by push, and builds and tests initially planned for Docker (later switched to the host JVM when the daemon was unavailable).
 **AI mistake caught:** It had silently filled in several requirements (tracking code, polling interval, CLM-1003 handling) as if they were decided. I called these out and they are now labelled as assumptions in the design doc.
 
 ### 03: Task 2, backend scaffold and lifecycle rules as data  (2026-12-05, Claude Code)
@@ -35,3 +35,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** I asked to run everything on the host JVM when the Docker daemon would not start. Maven then failed because `~/.m2/settings.xml` mirrors all downloads to an unreachable internal server; I chose a project-only settings file pointing at Maven Central rather than touching global settings.
 **Overrode:** Plan said Docker for builds; changed to host Maven/Node.
 **AI mistake caught:** (1) The plan's `record TransitionRule(..., boolean notify, ...)` is not valid Java (a record component cannot be called `notify`); renamed to `notifyCustomer`. (2) The AI's own test asserted 10 transitions while Appendix A has 9; the RED/GREEN run exposed the miscount and the test, not the data, was fixed.
+
+### 04: Task 3, claims, seed data and read API  (2026-12-05, Claude Code)
+**Asked:** Claims/customers/audit entities, Appendix B seed data, list/search/get/create endpoints, test-first.
+**Accepted:** Claim id = claim number; `@Version` column that Task 4 will also check against the client's version; DB sequence for new numbers.
+**Challenged:** The plan put the startup validator test in Task 2, before a `Claim` entity existed; validation logic stayed pure in Task 2 and the runner that feeds it claim statuses was added here.
+**Overrode:** `POST /api/claims` also requires `X-Adjuster-Id` (the plan only said so for status changes) because the history row needs an actor.
+**AI mistake caught:** none this task; the first draft of the test layout put the runner in the `rules` package, which would have made `rules` depend on `claims`, so it moved.
