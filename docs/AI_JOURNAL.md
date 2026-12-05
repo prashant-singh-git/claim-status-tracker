@@ -49,3 +49,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** Where to catch the lost-race exception. A plain `@Transactional` method cannot catch a commit-time failure, so the service uses a `TransactionTemplate` and builds the 409 body from a fresh read.
 **Overrode:** none.
 **AI mistake caught:** none; the two-thread test (exactly one 200 and one 409, one audit row) is what proves the backstop works.
+
+### 06: Task 5, transactional outbox write  (2026-12-05, Claude Code)
+**Asked:** Write the audit row and the notification intent in the same transaction as the status change; resolve which channels a customer can actually be reached on; record an alert when none.
+**Accepted:** One outbox row per valid opted-in channel, a per-(claim, channel) sequence number, and a single UNDELIVERABLE row plus an OPEN alert when a customer has no usable contact (CLM-1003's case).
+**Challenged:** The AI first proposed a catch-all exception handler so the rollback test could assert HTTP 500. I rejected it: it would also swallow Spring's own 404/405/400 handling. The test now asserts the exception propagates and then checks the database state through the API.
+**Overrode:** `PiiMasker` was pulled forward from Task 10 because the adjuster view must show masked recipients from day one.
+**AI mistake caught:** The plan's test list assumed `@MockitoSpyBean`, which only exists from Spring Boot 3.4; this project is on 3.3.5, so the test uses `@SpyBean`. The rollback test (spy makes the outbox write fail, status/version/audit/notification counts stay unchanged) is the evidence that the three writes are atomic.

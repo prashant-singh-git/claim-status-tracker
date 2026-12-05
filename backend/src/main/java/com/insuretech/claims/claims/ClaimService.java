@@ -1,9 +1,16 @@
 package com.insuretech.claims.claims;
 
+import com.insuretech.claims.alerts.AlertRepository;
+import com.insuretech.claims.alerts.AlertState;
+import com.insuretech.claims.notify.Notification;
+import com.insuretech.claims.notify.NotificationRepository;
+import com.insuretech.claims.notify.NotificationWriter;
 import com.insuretech.claims.rules.LifecycleRules;
 import com.insuretech.claims.rules.TransitionRule;
+import com.insuretech.claims.web.PiiMasker;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -21,10 +28,14 @@ public class ClaimService {
     private final ClaimNumberGenerator numbers;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final NotificationWriter notificationWriter;
+    private final NotificationRepository notifications;
+    private final AlertRepository alerts;
 
     public ClaimService(ClaimRepository claims, CustomerRepository customers, ClaimStatusHistoryRepository history,
                         LifecycleRules rules, ClaimNumberGenerator numbers, Clock clock,
-                        PlatformTransactionManager txManager) {
+                        PlatformTransactionManager txManager, NotificationWriter notificationWriter,
+                        NotificationRepository notifications, AlertRepository alerts) {
         this.claims = claims;
         this.customers = customers;
         this.history = history;
@@ -32,6 +43,9 @@ public class ClaimService {
         this.numbers = numbers;
         this.clock = clock;
         this.tx = new TransactionTemplate(txManager);
+        this.notificationWriter = notificationWriter;
+        this.notifications = notifications;
+        this.alerts = alerts;
     }
 
     /**
@@ -76,7 +90,10 @@ public class ClaimService {
         row.setActor(actor);
         row.setAt(now);
         row.setCorrelationId(correlationId);
-        history.save(row);
+        ClaimStatusHistory saved = history.save(row);
+        if (rule.notifyCustomer()) {
+            notificationWriter.enqueue(claim, saved, rule.templateKey()); // same transaction: all or nothing
+        }
 
         claims.saveAndFlush(claim); // surfaces an optimistic-lock failure here, inside the transaction
         return toView(claim);
@@ -86,7 +103,8 @@ public class ClaimService {
     public List<ClaimSummary> list(String q) {
         String term = q == null ? "" : q.trim();
         return claims.search(term).stream()
-                .map(c -> new ClaimSummary(c.getId(), c.getCustomer().getName(), c.getStatus(), 0L))
+                .map(c -> new ClaimSummary(c.getId(), c.getCustomer().getName(), c.getStatus(),
+                        alerts.countByClaimIdAndState(c.getId(), AlertState.OPEN)))
                 .toList();
     }
 
@@ -123,7 +141,8 @@ public class ClaimService {
         row.setActor(actor);
         row.setAt(now);
         row.setCorrelationId(correlationId);
-        history.save(row);
+        ClaimStatusHistory saved = history.save(row);
+        notificationWriter.enqueue(claim, saved, rules.initialTemplateKey()); // acknowledgement
 
         return toView(claim);
     }
@@ -137,8 +156,20 @@ public class ClaimService {
                 .map(h -> new ClaimView.HistoryEntry(h.getFromStatus(), h.getToStatus(), h.getNote(), h.getActor(),
                         h.getAt()))
                 .toList();
+        List<ClaimView.NotificationView> notificationViews = notifications.findByClaimIdOrderByCreatedAtAsc(c.getId())
+                .stream()
+                .sorted(Comparator.comparing(Notification::getCreatedAt).thenComparing(Notification::getSeq)
+                        .reversed())
+                .map(n -> new ClaimView.NotificationView(n.getId(), n.getChannel().name(),
+                        PiiMasker.mask(n.getRecipient()), n.getTemplateKey(), n.getStatus().name(), n.getAttempts(),
+                        n.getLastError(), n.getUpdatedAt()))
+                .toList();
+        List<ClaimView.AlertView> alertViews = alerts.findByClaimIdOrderByCreatedAtDesc(c.getId()).stream()
+                .map(a -> new ClaimView.AlertView(a.getId(), a.getType().name(), a.getState().name(), a.getMessage(),
+                        a.getNotificationId(), a.getCreatedAt()))
+                .toList();
         return new ClaimView(c.getId(), c.getCustomer().getName(), c.getDescription(), c.getStatus(),
                 rules.status(c.getStatus()).getDisplayName(), c.getVersion(), c.getTrackingCode(), allowed, entries,
-                List.of(), List.of());
+                notificationViews, alertViews);
     }
 }

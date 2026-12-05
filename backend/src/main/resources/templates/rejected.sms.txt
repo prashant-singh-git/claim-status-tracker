@@ -1,0 +1,1 @@
+{{claimNumber}}: {{statusMessage}} Reason: {{note}}. Track: {{trackingLink}}

@@ -1,0 +1,8 @@
+Hi {{firstName}},
+
+{{statusMessage}}
+
+Claim: {{claimNumber}}
+What happens next: {{nextSteps}}
+
+Track your claim: {{trackingLink}}
