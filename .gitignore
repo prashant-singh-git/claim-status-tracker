@@ -1,0 +1,14 @@
+# The assessment brief is confidential: never commit it
+docs/*.docx
+
+# Build output and local data
+target/
+node_modules/
+dist/
+data/
+*.mv.db
+*.trace.db
+
+# Local tooling scratch
+.superpowers/
+.claude/settings.local.json
