@@ -42,3 +42,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** The plan put the startup validator test in Task 2, before a `Claim` entity existed; validation logic stayed pure in Task 2 and the runner that feeds it claim statuses was added here.
 **Overrode:** `POST /api/claims` also requires `X-Adjuster-Id` (the plan only said so for status changes) because the history row needs an actor.
 **AI mistake caught:** none this task; the first draft of the test layout put the runner in the `rules` package, which would have made `rules` depend on `claims`, so it moved.
+
+### 05: Task 4, status change, audit and concurrency  (2026-12-05, Claude Code)
+**Asked:** Server-enforced transitions, mandatory customer note, audit rows, 409 on stale or racing updates.
+**Accepted:** A pre-check of the client's `version` plus JPA `@Version` as the backstop for true races.
+**Challenged:** Where to catch the lost-race exception. A plain `@Transactional` method cannot catch a commit-time failure, so the service uses a `TransactionTemplate` and builds the 409 body from a fresh read.
+**Overrode:** none.
+**AI mistake caught:** none; the two-thread test (exactly one 200 and one 409, one audit row) is what proves the backstop works.

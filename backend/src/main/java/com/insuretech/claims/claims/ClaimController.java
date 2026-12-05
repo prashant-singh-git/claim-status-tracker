@@ -34,6 +34,15 @@ public class ClaimController {
         return service.get(claimNumber);
     }
 
+    @PostMapping("/{claimNumber}/status")
+    public ClaimView changeStatus(
+            @PathVariable String claimNumber,
+            @Valid @RequestBody ChangeStatusRequest request,
+            @RequestHeader(value = "X-Adjuster-Id", required = false) String actor,
+            @RequestHeader(value = "X-Correlation-Id", required = false) String correlationId) {
+        return service.changeStatus(claimNumber, request, ActorRequiredException.require(actor), correlationId);
+    }
+
     @PostMapping
     public ResponseEntity<ClaimView> create(
             @Valid @RequestBody CreateClaimRequest request,

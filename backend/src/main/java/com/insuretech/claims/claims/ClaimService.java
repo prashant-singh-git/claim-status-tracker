@@ -1,11 +1,15 @@
 package com.insuretech.claims.claims;
 
 import com.insuretech.claims.rules.LifecycleRules;
+import com.insuretech.claims.rules.TransitionRule;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class ClaimService {
@@ -16,15 +20,66 @@ public class ClaimService {
     private final LifecycleRules rules;
     private final ClaimNumberGenerator numbers;
     private final Clock clock;
+    private final TransactionTemplate tx;
 
     public ClaimService(ClaimRepository claims, CustomerRepository customers, ClaimStatusHistoryRepository history,
-                        LifecycleRules rules, ClaimNumberGenerator numbers, Clock clock) {
+                        LifecycleRules rules, ClaimNumberGenerator numbers, Clock clock,
+                        PlatformTransactionManager txManager) {
         this.claims = claims;
         this.customers = customers;
         this.history = history;
         this.rules = rules;
         this.numbers = numbers;
         this.clock = clock;
+        this.tx = new TransactionTemplate(txManager);
+    }
+
+    /**
+     * Moves a claim to a new status. The claim update, the audit row (and later the notification intent) commit in
+     * one transaction. A stale client version, or a concurrent writer that wins the race, is a conflict.
+     */
+    public ClaimView changeStatus(String claimNumber, ChangeStatusRequest req, String actor, String correlationId) {
+        try {
+            return tx.execute(status -> doChangeStatus(claimNumber, req, actor, correlationId));
+        } catch (OptimisticLockingFailureException e) {
+            // Lost a race at flush/commit time; report the winner's state (read in a fresh transaction).
+            throw new StatusChangeExceptions.VersionConflictException(get(claimNumber));
+        }
+    }
+
+    private ClaimView doChangeStatus(String claimNumber, ChangeStatusRequest req, String actor, String correlationId) {
+        Claim claim = claims.findById(claimNumber).orElseThrow(() -> new ClaimNotFoundException(claimNumber));
+        if (req.version() != claim.getVersion()) {
+            throw new StatusChangeExceptions.VersionConflictException(toView(claim));
+        }
+        String to = req.toStatus();
+        if (!rules.isKnownStatus(to)) {
+            throw new StatusChangeExceptions.UnknownStatusException(to);
+        }
+        String from = claim.getStatus();
+        TransitionRule rule = rules.find(from, to)
+                .orElseThrow(() -> new StatusChangeExceptions.InvalidTransitionException(from, to));
+        String note = req.note() == null ? null : req.note().trim();
+        if (rule.requiresNote() && (note == null || note.isEmpty())) {
+            throw new StatusChangeExceptions.NoteRequiredException(to);
+        }
+
+        Instant now = clock.instant();
+        claim.setStatus(to);
+        claim.setUpdatedAt(now);
+
+        ClaimStatusHistory row = new ClaimStatusHistory();
+        row.setClaimId(claim.getId());
+        row.setFromStatus(from);
+        row.setToStatus(to);
+        row.setNote(note == null || note.isEmpty() ? null : note);
+        row.setActor(actor);
+        row.setAt(now);
+        row.setCorrelationId(correlationId);
+        history.save(row);
+
+        claims.saveAndFlush(claim); // surfaces an optimistic-lock failure here, inside the transaction
+        return toView(claim);
     }
 
     @Transactional(readOnly = true)
