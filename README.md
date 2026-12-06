@@ -25,7 +25,16 @@ Prerequisites: **Java 17**, **Maven 3.6+**, **Node 22**. No Docker, no external 
 ./run-all.sh --reset
 ```
 
-Logs are in `logs/`. In the adjuster app, type any adjuster ID in the top bar first (authentication is out of scope, so the ID is trusted and recorded in the audit trail).
+Or run everything in Docker (builds the images from source; data persists in a volume):
+
+```powershell
+docker compose up -d --build
+docker compose down        # stop (add -v to also delete the database)
+```
+
+The UIs are served by nginx, which forwards `/api` to the backend; the ports are the same as above.
+
+Logs of the script run are in `logs/`. In the adjuster app, type any adjuster ID in the top bar first (authentication is out of scope, so the ID is trusted and recorded in the audit trail).
 
 **Windows note.** On some Windows 11 builds JDK 17 cannot open a network selector and no Java server starts ("Unable to establish loopback connection"). The run scripts and the Maven test configuration pass `-Djdk.net.unixdomain.tmpdir=./.tmp` to avoid it; if you start a jar by hand, add the same flag. Install npm dependencies from inside each UI folder (`cd adjuster-ui; npm install`): `npm --prefix` did not honour the folder for `install` on the machine this was built on.
 
@@ -75,9 +84,9 @@ PostgreSQL with Flyway; `FOR UPDATE SKIP LOCKED` so several instances can drain 
 
 ## What is not done, and what is next
 
-**Blocked, not skipped**
-* **Task 7, design review of Appendix C.** The Appendix C in the brief I was given is empty, so there is nothing to review. [`docs/design-review.md`](docs/design-review.md) states this; it needs the appendix text from CECI.
-* **Scoping note** ([`docs/SCOPING.md`](docs/SCOPING.md)): headings and prompts only. It is meant to be the author's own words and decisions, and it must state the deliberate deviation below.
+**Needs input from CECI**
+* **Task 7, design review of Appendix C.** The brief I was given ends at Appendix B; the contractor's proposal was never included. [`docs/design-review.md`](docs/design-review.md) says so and gives a one-page peer review against the standard inline-vendor-call design plus a checklist to apply to the real text. It must be re-checked against the real proposal once CECI supplies it.
+* **Scoping note** ([`docs/SCOPING.md`](docs/SCOPING.md)): written and reviewed by the author.
 
 **Deliberate deviation from Appendix A**: *every* status change notifies the customer, including Under Assessment.
 
@@ -95,10 +104,10 @@ PostgreSQL with Flyway; `FOR UPDATE SKIP LOCKED` so several instances can drain 
 **Next, in priority order**: (1) the Appendix C design review once supplied; (2) circuit breaker and outbox-depth alerting; (3) delivery-receipt webhook; (4) timeout transition out of Awaiting Documents; (5) CSV import; (6) PostgreSQL and Flyway; (7) rules admin screen.
 
 ## Documents
-* [`docs/SCOPING.md`](docs/SCOPING.md): scoping note (to be written by the author)
+* [`docs/SCOPING.md`](docs/SCOPING.md): scoping note: what is built, what is not, business assumptions
 * [`docs/api/openapi.yaml`](docs/api/openapi.yaml): API contract, ownership and evolution rules
 * [`docs/data-model.md`](docs/data-model.md), [`docs/adr/`](docs/adr/): data model and decisions
-* [`docs/design-review.md`](docs/design-review.md): task 7 (blocked)
+* [`docs/design-review.md`](docs/design-review.md): task 7 (written without the missing Appendix C; see the note at its top)
 * [`docs/AI_JOURNAL.md`](docs/AI_JOURNAL.md): how AI was used on every task: what I asked, accepted, challenged, overrode, and the AI mistakes caught
 * [`docs/superpowers/`](docs/superpowers): the design spec and the implementation plan this was built from
 

@@ -127,7 +127,13 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Overrode:** The earlier decision to add no catch-all error handler stands (it would swallow Spring's own 404/405); the size limits remove the cause of the 500 instead, and the README no longer needs to claim otherwise.
 **AI mistake caught:** I had written "retries always stay inside the vendor's 24 h idempotency window" in three documents and one code comment; the review showed two ways it was false. The claim is now enforced by a clamp with a test, and the one remaining hole (manual retry after 24 h) is written down rather than hidden.
 
-## Reflection: pace, quality and where the AI was wrong
+### 17: Stale messages found in manual testing  (2026-12-06, Claude Code)
+**Asked:** After I walked the happy flow myself, I reported that old messages stayed on screen: CLM-1003 showed three stacked "no contact" alerts, and an error from a failed attempt stuck around while I started something else. Only the message relevant to the current action should show. I also asked for a real two-adjuster test.
+**Accepted:** Two root causes, each fixed test-first. Backend: every status change for a customer with no contact details raised a new open alert and never closed the earlier ones; a new one now resolves the older open ones for that claim and keeps them as history. UI: the error banner survived choosing a different status, and the note error survived typing the note; both now clear on the new action.
+**Challenged:** Deleting the old alerts. I kept them (resolved) because the audit trail should show that the customer was not told at each step.
+**Overrode:** none.
+**AI mistake caught:** My own tests had asserted the buggy behaviour: the existing no-contact test only counted one alert, so the stacking never failed a test. I wrote the two-step case that fails first, then fixed it. Verified in two real browser tabs on the Docker stack: one save, one "Someone else updated this claim" banner that clears when the adjuster picks another status; and CLM-1003 ends with exactly one open alert after two changes. Side finding: the adjuster ID is stored per browser, so two tabs share one ID and the second ID typed wins in the audit trail.
+
 
 **Pace.** The AI wrote most of the code and tests quickly, which let me spend the time on decisions: what the integration boundary is, what must commit atomically, how long to retry, what a customer is allowed to see. Those came from conversation before any code (design spec first, then a plan of 14 small tasks, tests before code in each). The slow parts were not typing: they were environment problems that no amount of generated code removes (an unreachable Maven mirror, Docker not running, a JDK that cannot open a network selector on this Windows build).
 
