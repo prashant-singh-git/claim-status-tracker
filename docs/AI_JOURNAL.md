@@ -91,3 +91,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** Whether to trust the incoming header. A newline or a huge value would let a caller forge log lines or bloat every row, so anything that is not 1 to 64 characters of letters, digits, `.`, `_`, `-` is replaced (tested).
 **Overrode:** The controllers used to read the raw header (null when absent); they now read the filter's id, so a request without a header still gets a stored id.
 **AI mistake caught:** I wrote a nested helper class just to name an `@Order` constant and referenced it before it existed; compile error on the first run, replaced by the constant. The privacy test checks that the captured log does contain the notification ids and correlation id, so it cannot pass just because nothing was logged.
+
+### 12: Task 11, adjuster UI: list, search, new claim  (2026-12-06, Claude Code)
+**Asked:** The adjuster's own app: find a claim, spot the ones with open alerts, add a new claim, with the loading, error and validation states the brief asks for.
+**Accepted:** No router and no global store for two screens and small server data: the URL hash picks the screen, and one small `useAsync` hook discards a slow earlier response so a stale search can never overwrite a newer one. The dev server proxies `/api` to the backend, so the browser sees one origin.
+**Challenged:** The adjuster id. Auth is out of scope, but every change is audited with who made it, so mutations are blocked in the client until an id is entered (and the server rejects a missing header anyway).
+**Overrode:** none.
+**AI mistake caught:** Before running anything I reread my own tests and fixed two that were wrong: a selector for "this row has no badge" that tested nothing, and `getByLabelText(/email/i)` that would have matched two labels. Also `npm --prefix <dir> install` ignored the directory under Git Bash on this machine and looked for `package.json` in the repo root; installs are run from inside the folder (the README says so).
