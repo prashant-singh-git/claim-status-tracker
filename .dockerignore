@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+**/target
+data
+logs
+.tmp
+.git
+.superpowers
+docs

@@ -1,0 +1,43 @@
+# docker compose up -d --build
+#   adjuster http://localhost:5173   tracker http://localhost:5174/<code>
+#   vendor    http://localhost:9090   backend http://localhost:8080/api/claims
+services:
+  vendor-stub:
+    build:
+      context: .
+      dockerfile: docker/java.Dockerfile
+      args: { MODULE: vendor-stub }
+    ports: ["9090:9090"]
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/java.Dockerfile
+      args: { MODULE: backend }
+    ports: ["8080:8080"]
+    environment:
+      APP_VENDOR_BASE_URL: http://vendor-stub:9090
+      # links in messages are opened from the host's browser
+      APP_TRACKER_BASE_URL: http://localhost:5174
+    volumes:
+      - claims-data:/app/data
+    depends_on: [vendor-stub]
+
+  adjuster-ui:
+    build:
+      context: .
+      dockerfile: docker/ui.Dockerfile
+      args: { UI: adjuster-ui }
+    ports: ["5173:80"]
+    depends_on: [backend]
+
+  tracker-ui:
+    build:
+      context: .
+      dockerfile: docker/ui.Dockerfile
+      args: { UI: tracker-ui }
+    ports: ["5174:80"]
+    depends_on: [backend]
+
+volumes:
+  claims-data:
