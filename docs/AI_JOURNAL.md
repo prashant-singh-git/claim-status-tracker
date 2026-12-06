@@ -77,3 +77,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** The first full run had 5 failures that depended on test order. I did not retry or loosen the tests: the shared dispatcher kept limiter grants from earlier tests while the test clock was reset to the same instant.
 **Overrode:** none.
 **AI mistake caught:** The limiter was built inside the dispatcher, so tests could not reset it. It is now an injected bean with `reset()`. The same debugging showed a real gap: if the system clock steps backwards the limiter would have blocked sending until the old time came round again, so it now clears its window in that case (covered by a new test).
+
+### 10: Task 9, customer tracker API and live updates  (2026-12-06, Claude Code)
+**Asked:** A customer view of a claim by tracking code, plus a live "something changed" signal so the tracker page updates without a manual refresh.
+**Accepted:** The SSE event carries no data: the page re-fetches the view, so it can never show uncommitted or stale state, and polling repairs a missed event. The event is published inside the status-change transaction but delivered `AFTER_COMMIT`, so a rollback emits nothing (tested with the same writer spy as the outbox atomicity test).
+**Challenged:** What "customer-safe" means. The test asserts the exact JSON key set, so adding a field (actor, version, recipient, alerts) later fails the build instead of leaking silently.
+**Overrode:** none.
+**AI mistake caught:** (1) A 404 on the SSE endpoint would have become a 406: the client asks for `text/event-stream` and the error body is JSON, so the handler sets the content type explicitly (covered by `sse_unknownCode_returns404`). (2) My first "emitter removed on completion" test failed because MockMvc does not run the servlet container's completion callbacks until the async dispatch is performed; the test now does that rather than weakening the assertion. A closed browser tab is also covered through the failed-send path.

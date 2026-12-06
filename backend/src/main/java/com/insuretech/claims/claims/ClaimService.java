@@ -7,11 +7,13 @@ import com.insuretech.claims.notify.NotificationRepository;
 import com.insuretech.claims.notify.NotificationWriter;
 import com.insuretech.claims.rules.LifecycleRules;
 import com.insuretech.claims.rules.TransitionRule;
+import com.insuretech.claims.track.ClaimChangedEvent;
 import com.insuretech.claims.web.PiiMasker;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -31,11 +33,13 @@ public class ClaimService {
     private final NotificationWriter notificationWriter;
     private final NotificationRepository notifications;
     private final AlertRepository alerts;
+    private final ApplicationEventPublisher events;
 
     public ClaimService(ClaimRepository claims, CustomerRepository customers, ClaimStatusHistoryRepository history,
                         LifecycleRules rules, ClaimNumberGenerator numbers, Clock clock,
                         PlatformTransactionManager txManager, NotificationWriter notificationWriter,
-                        NotificationRepository notifications, AlertRepository alerts) {
+                        NotificationRepository notifications, AlertRepository alerts,
+                        ApplicationEventPublisher events) {
         this.claims = claims;
         this.customers = customers;
         this.history = history;
@@ -46,6 +50,7 @@ public class ClaimService {
         this.notificationWriter = notificationWriter;
         this.notifications = notifications;
         this.alerts = alerts;
+        this.events = events;
     }
 
     /**
@@ -96,6 +101,7 @@ public class ClaimService {
         }
 
         claims.saveAndFlush(claim); // surfaces an optimistic-lock failure here, inside the transaction
+        events.publishEvent(new ClaimChangedEvent(claim.getTrackingCode())); // delivered only after commit
         return toView(claim);
     }
 
