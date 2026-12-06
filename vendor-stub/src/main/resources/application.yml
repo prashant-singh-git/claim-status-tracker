@@ -1,0 +1,9 @@
+server:
+  port: 9090
+
+stub:
+  failure-rate: 0.2        # roughly 1 call in 5 fails with 503
+  min-latency-ms: 200
+  max-latency-ms: 3000
+  rate-limit-per-sec: 5    # excess calls get 429 + Retry-After
+  idempotency-ttl-hours: 24

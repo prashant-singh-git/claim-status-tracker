@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Messaging Vendor (stub)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1d2433; }
+    header { background: #1d2433; color: #fff; padding: 12px 24px; }
+    header h1 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+    header p { margin: 2px 0 0; font-size: .85rem; color: #c8cfdd; }
+    main { padding: 16px 24px; max-width: 1100px; margin: 0 auto; }
+    fieldset { background: #fff; border: 1px solid #d5d9e2; border-radius: 6px; padding: 12px 16px; margin-bottom: 16px; }
+    legend { font-weight: 600; padding: 0 6px; }
+    label { margin-right: 16px; font-size: .9rem; }
+    input[type=number] { width: 5.5em; padding: 4px; }
+    button { padding: 6px 12px; border: 1px solid #2f5bd1; background: #2f5bd1; color: #fff; border-radius: 4px; cursor: pointer; }
+    button.secondary { background: #fff; color: #2f5bd1; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #f2a900; outline-offset: 2px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #d5d9e2; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e4e7ee; font-size: .85rem; vertical-align: top; }
+    th { background: #eef0f5; }
+    td.body { white-space: pre-wrap; max-width: 420px; }
+    #status { font-size: .85rem; margin-left: 12px; }
+    .empty { padding: 16px; color: #4b5568; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Messaging Vendor (local stub)</h1>
+    <p>What the vendor has received from the claims platform. Not the real vendor.</p>
+  </header>
+  <main>
+    <fieldset>
+      <legend>Make the vendor misbehave</legend>
+      <label>Failure rate (%) <input id="failure" type="number" min="0" max="100" step="1"></label>
+      <label>Min latency (ms) <input id="minLat" type="number" min="0" step="50"></label>
+      <label>Max latency (ms) <input id="maxLat" type="number" min="0" step="50"></label>
+      <button id="apply" type="button">Apply</button>
+      <button id="reset" type="button" class="secondary">Clear received messages</button>
+      <span id="status" role="status" aria-live="polite"></span>
+    </fieldset>
+
+    <h2 id="received-heading">Received messages (<span id="count">0</span>)</h2>
+    <table aria-labelledby="received-heading">
+      <thead>
+        <tr><th scope="col">Received</th><th scope="col">Recipient</th><th scope="col">Channel</th>
+            <th scope="col">Template</th><th scope="col">Idempotency key</th><th scope="col">Body</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p id="empty" class="empty">No messages yet.</p>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const say = (t) => { $('status').textContent = t; };
+
+    async function loadConfig() {
+      const c = await (await fetch('/admin/config')).json();
+      $('failure').value = Math.round(c.failureRate * 100);
+      $('minLat').value = c.minLatencyMs;
+      $('maxLat').value = c.maxLatencyMs;
+    }
+
+    async function refresh() {
+      try {
+        const msgs = await (await fetch('/admin/messages')).json();
+        $('count').textContent = msgs.length;
+        $('empty').hidden = msgs.length > 0;
+        const rows = $('rows');
+        rows.replaceChildren(...msgs.map((m) => {
+          const tr = document.createElement('tr');
+          const cells = [new Date(m.receivedAt).toLocaleTimeString(), m.recipient, m.channel, m.template,
+                         m.idempotencyKey || '', (m.payload && m.payload.body) || ''];
+          cells.forEach((text, i) => {
+            const td = document.createElement('td');
+            if (i === 5) td.className = 'body';
+            td.textContent = text;
+            tr.appendChild(td);
+          });
+          return tr;
+        }));
+      } catch (e) {
+        say('Could not reach the vendor stub.');
+      }
+    }
+
+    $('apply').addEventListener('click', async () => {
+      const res = await fetch('/admin/config', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          failureRate: Number($('failure').value) / 100,
+          minLatencyMs: Number($('minLat').value),
+          maxLatencyMs: Number($('maxLat').value)
+        })
+      });
+      say(res.ok ? 'Applied.' : 'Rejected: check the values.');
+      if (res.ok) loadConfig();
+    });
+
+    $('reset').addEventListener('click', async () => {
+      await fetch('/admin/reset', { method: 'POST' });
+      say('Cleared.');
+      refresh();
+    });
+
+    loadConfig();
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

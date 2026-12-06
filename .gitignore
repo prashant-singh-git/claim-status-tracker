@@ -12,3 +12,6 @@ data/
 # Local tooling scratch
 .superpowers/
 .claude/settings.local.json
+
+# Short scratch dir for the JDK unix-domain socket workaround (see README)
+.tmp/

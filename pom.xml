@@ -23,5 +23,6 @@
 
   <modules>
     <module>backend</module>
+    <module>vendor-stub</module>
   </modules>
 </project>

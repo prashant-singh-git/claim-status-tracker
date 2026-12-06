@@ -56,3 +56,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** The AI first proposed a catch-all exception handler so the rollback test could assert HTTP 500. I rejected it: it would also swallow Spring's own 404/405/400 handling. The test now asserts the exception propagates and then checks the database state through the API.
 **Overrode:** `PiiMasker` was pulled forward from Task 10 because the adjuster view must show masked recipients from day one.
 **AI mistake caught:** The plan's test list assumed `@MockitoSpyBean`, which only exists from Spring Boot 3.4; this project is on 3.3.5, so the test uses `@SpyBean`. The rollback test (spy makes the outbox write fail, status/version/audit/notification counts stay unchanged) is the evidence that the three writes are atomic.
+
+### 07: Task 6, vendor stub  (2026-12-06, Claude Code)
+**Asked:** A separate vendor app: `POST /messages` with idempotency keys (24 h), about 1 in 5 503s, 200 ms to 3 s latency, 5 requests/s then 429 with `Retry-After`, plus a small UI and runtime knobs for demos.
+**Accepted:** Behaviour order: rate limit, latency, idempotency replay, random failure, store. A 503 stores nothing, so a retry with the same key is treated as new.
+**Challenged:** The unit tests passed, but I asked for a real run of the packaged app. It would not start on this machine at all.
+**Overrode:** none.
+**AI mistake caught:** (1) The AI first blamed my temp folder path and tried `java.io.tmpdir`; that did not help. A standalone `Selector.open()` probe disproved it and showed the right property is `jdk.net.unixdomain.tmpdir` (a JDK 17 on Windows build 26300 quirk). The run scripts and README must carry that flag. (2) A "smoke test" that printed `000` for every call was almost read as a pass: it was a connection failure, not a result.
