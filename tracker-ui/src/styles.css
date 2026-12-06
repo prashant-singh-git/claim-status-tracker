@@ -1,0 +1,33 @@
+/* Every text/background pair below is checked against WCAG AA (4.5:1) by App.a11y.test.tsx */
+:root {
+  --page: #f6f7f9;
+  --card: #ffffff;
+  --text: #1b1f24;
+  --muted: #4a5360;
+  --link: #0b5cad;
+  --done-bg: #e3f1e6;
+  --done-text: #1e5a2e;
+  --current-bg: #0b5cad;
+  --current-text: #ffffff;
+  --upcoming-text: #4a5360;
+  --callout-bg: #fff4e0;
+  --callout-text: #5c3b00;
+  --error-bg: #fdecea;
+  --error-text: #7a1710;
+  font-family: system-ui, sans-serif;
+}
+body { margin: 0; background: var(--page); color: var(--text); }
+main { max-width: 38rem; margin: 0 auto; padding: 1rem; }
+a { color: var(--link); }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+.muted { color: var(--muted); }
+.card { background: var(--card); color: var(--text); border-radius: 8px; padding: 1rem 1.25rem; margin: 1rem 0; }
+.callout { background: var(--callout-bg); color: var(--callout-text); border-radius: 6px; padding: 0.5rem 1rem; margin: 0.75rem 0; }
+.banner { background: var(--error-bg); color: var(--error-text); border-radius: 6px; padding: 0.6rem 0.9rem; margin: 0.75rem 0; }
+.stepper { list-style: none; padding: 0; margin: 1rem 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.step { padding: 0.55rem 0.8rem; border-radius: 6px; }
+.step-done { background: var(--done-bg); color: var(--done-text); }
+.step-current { background: var(--current-bg); color: var(--current-text); font-weight: 600; }
+.step-upcoming { color: var(--upcoming-text); border: 1px dashed var(--muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (min-width: 40rem) { .stepper { flex-direction: row; flex-wrap: wrap; } }
