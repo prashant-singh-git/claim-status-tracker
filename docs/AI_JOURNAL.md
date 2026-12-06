@@ -98,3 +98,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** The adjuster id. Auth is out of scope, but every change is audited with who made it, so mutations are blocked in the client until an id is entered (and the server rejects a missing header anyway).
 **Overrode:** none.
 **AI mistake caught:** Before running anything I reread my own tests and fixed two that were wrong: a selector for "this row has no badge" that tested nothing, and `getByLabelText(/email/i)` that would have matched two labels. Also `npm --prefix <dir> install` ignored the directory under Git Bash on this machine and looked for `package.json` in the repo root; installs are run from inside the folder (the README says so).
+
+### 13: Task 12, adjuster UI: claim detail and status change  (2026-12-06, Claude Code)
+**Asked:** The claim screen: current status and history, only the legal next statuses, a required customer note where the rules demand one, and honest handling of the failure cases (someone else changed the claim, a notification failed, a customer could not be reached).
+**Accepted:** The server's list of allowed next statuses is the only thing the dropdown offers, so the screen never needs its own copy of the rules. On a version conflict the screen adopts the claim the server returns (no extra fetch), shows "Someone else updated this claim", and keeps the half-typed note instead of losing the adjuster's work.
+**Challenged:** Client-side validation versus the server. The note check in the browser is only a convenience (whitespace does not count); a server `NOTE_REQUIRED` is shown next to the note field too, because the server is the authority.
+**Overrode:** none.
+**AI mistake caught:** The first green run still printed React `act(...)` warnings from the pending-state test, which resolved a promise and then ended without waiting for the UI to settle. I fixed the test to await the update and assert the button is enabled again, rather than ignore the noise: a warning like that usually hides a race.

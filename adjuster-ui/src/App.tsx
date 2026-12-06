@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ActorBar } from './components/ActorBar'
+import { ClaimDetail } from './components/ClaimDetail'
 import { ClaimList } from './components/ClaimList'
 import { NewClaimForm } from './components/NewClaimForm'
 
@@ -27,7 +28,7 @@ export default function App() {
         <ActorBar />
       </header>
       {hash === '#/new' && <NewClaimForm onCreated={(id) => (window.location.hash = '#/claims/' + id)} />}
-      {claimMatch && <p>Claim {decodeURIComponent(claimMatch[1])}</p>}
+      {claimMatch && <ClaimDetail claimNumber={decodeURIComponent(claimMatch[1])} />}
       {!claimMatch && hash !== '#/new' && (
         <>
           <p>
