@@ -70,3 +70,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** What to do with a `202` whose body is empty, malformed or has no usable `messageId`. Marking it sent would lose the notification if the vendor did not really take it; so it is a Retry, and the stable idempotency key makes the retry safe.
 **Overrode:** none.
 **AI mistake caught:** The tests use the JDK's built-in HTTP server, which hit the same Windows `Selector.open()` problem as the stub. Caught on the first run, fixed once in the parent pom (surefire `argLine`) instead of per test. Also, `Retry-After` can be an HTTP date; the adapter only trusts the seconds form and otherwise returns no hint, so the dispatcher uses its own backoff.
+
+### 09: Task 8, dispatcher, retries, alerts, manual retry  (2026-12-06, Claude Code)
+**Asked:** A background dispatcher that sends outbox rows to the vendor outside any transaction, with exponential backoff, a 12 h / 15 attempt budget, per-claim ordering, crash-safe leases, a rate limiter, alerts when a notification gives up, and a manual retry.
+**Accepted:** A sliding-window limiter at 4/s instead of a token bucket (a bucket allows a 2x burst across a window boundary, which would trip the vendor's 5/s limit); a conditional `UPDATE ... WHERE status = PENDING` as the lease so two dispatchers cannot take the same row; the notification id as idempotency key on every retry.
+**Challenged:** The first full run had 5 failures that depended on test order. I did not retry or loosen the tests: the shared dispatcher kept limiter grants from earlier tests while the test clock was reset to the same instant.
+**Overrode:** none.
+**AI mistake caught:** The limiter was built inside the dispatcher, so tests could not reset it. It is now an injected bean with `reset()`. The same debugging showed a real gap: if the system clock steps backwards the limiter would have blocked sending until the old time came round again, so it now clears its window in that case (covered by a new test).

@@ -18,6 +18,22 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("CLAIM_NOT_FOUND", e.getMessage()));
     }
 
+    @ExceptionHandler(com.insuretech.claims.notify.NotificationService.NotificationNotFoundException.class)
+    ResponseEntity<ApiError> notificationNotFound(RuntimeException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ApiError("NOTIFICATION_NOT_FOUND", e.getMessage()));
+    }
+
+    @ExceptionHandler(com.insuretech.claims.notify.NotificationService.NotRetryableException.class)
+    ResponseEntity<ApiError> notRetryable(RuntimeException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("NOT_RETRYABLE", e.getMessage()));
+    }
+
+    @ExceptionHandler(com.insuretech.claims.alerts.AlertService.AlertNotFoundException.class)
+    ResponseEntity<ApiError> alertNotFound(RuntimeException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("ALERT_NOT_FOUND", e.getMessage()));
+    }
+
     @ExceptionHandler(ActorRequiredException.class)
     ResponseEntity<ApiError> actorRequired(ActorRequiredException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ApiError("ACTOR_REQUIRED", e.getMessage()));

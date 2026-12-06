@@ -1,5 +1,8 @@
 package com.insuretech.claims.claims;
 
+import com.insuretech.claims.alerts.Alert;
+import com.insuretech.claims.notify.Notification;
+import com.insuretech.claims.web.PiiMasker;
 import java.time.Instant;
 import java.util.List;
 
@@ -25,9 +28,19 @@ public record ClaimView(
 
     public record NotificationView(String id, String channel, String recipient, String templateKey, String status,
                                    int attempts, String lastError, Instant updatedAt) {
+
+        public static NotificationView from(Notification n) {
+            return new NotificationView(n.getId(), n.getChannel().name(), PiiMasker.mask(n.getRecipient()),
+                    n.getTemplateKey(), n.getStatus().name(), n.getAttempts(), n.getLastError(), n.getUpdatedAt());
+        }
     }
 
     public record AlertView(String id, String type, String state, String message, String notificationId,
                             Instant createdAt) {
+
+        public static AlertView from(Alert a) {
+            return new AlertView(a.getId(), a.getType().name(), a.getState().name(), a.getMessage(),
+                    a.getNotificationId(), a.getCreatedAt());
+        }
     }
 }

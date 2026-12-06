@@ -7,5 +7,9 @@ public interface AlertRepository extends JpaRepository<Alert, String> {
 
     List<Alert> findByClaimIdOrderByCreatedAtDesc(String claimId);
 
+    List<Alert> findByStateOrderByCreatedAtDesc(AlertState state);
+
+    List<Alert> findByNotificationId(String notificationId);
+
     long countByClaimIdAndState(String claimId, AlertState state);
 }

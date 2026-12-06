@@ -160,13 +160,10 @@ public class ClaimService {
                 .stream()
                 .sorted(Comparator.comparing(Notification::getCreatedAt).thenComparing(Notification::getSeq)
                         .reversed())
-                .map(n -> new ClaimView.NotificationView(n.getId(), n.getChannel().name(),
-                        PiiMasker.mask(n.getRecipient()), n.getTemplateKey(), n.getStatus().name(), n.getAttempts(),
-                        n.getLastError(), n.getUpdatedAt()))
+                .map(ClaimView.NotificationView::from)
                 .toList();
         List<ClaimView.AlertView> alertViews = alerts.findByClaimIdOrderByCreatedAtDesc(c.getId()).stream()
-                .map(a -> new ClaimView.AlertView(a.getId(), a.getType().name(), a.getState().name(), a.getMessage(),
-                        a.getNotificationId(), a.getCreatedAt()))
+                .map(ClaimView.AlertView::from)
                 .toList();
         return new ClaimView(c.getId(), c.getCustomer().getName(), c.getDescription(), c.getStatus(),
                 rules.status(c.getStatus()).getDisplayName(), c.getVersion(), c.getTrackingCode(), allowed, entries,

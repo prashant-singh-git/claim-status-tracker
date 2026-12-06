@@ -1,0 +1,175 @@
+package com.insuretech.claims.dispatch;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.insuretech.claims.alerts.Alert;
+import com.insuretech.claims.alerts.AlertRepository;
+import com.insuretech.claims.alerts.AlertState;
+import com.insuretech.claims.alerts.AlertType;
+import com.insuretech.claims.notify.Notification;
+import com.insuretech.claims.notify.NotificationRepository;
+import com.insuretech.claims.notify.NotificationStatus;
+import com.insuretech.claims.web.PiiMasker;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Sends outbox rows to the vendor, outside the adjuster's request and outside any database transaction while the
+ * network call is in flight. Each row is leased before sending (a crashed dispatcher's lease expires and the row is
+ * picked up again), sent with the notification id as idempotency key, and the outcome is applied in a short
+ * transaction.
+ */
+@Component
+public class NotificationDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationDispatcher.class);
+    private static final Duration LEASE = Duration.ofSeconds(30);
+    private static final int BATCH = 20;
+    private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() { };
+
+    private final NotificationRepository notifications;
+    private final AlertRepository alerts;
+    private final MessagingClient client;
+    private final RetryPolicy policy;
+    private final Clock clock;
+    private final ObjectMapper json;
+    private final TransactionTemplate tx;
+    private final SlidingWindowLimiter limiter;
+    private final Random random = new Random();
+
+    public NotificationDispatcher(NotificationRepository notifications, AlertRepository alerts,
+                                  MessagingClient client, RetryPolicy policy, Clock clock, ObjectMapper json,
+                                  PlatformTransactionManager txManager, SlidingWindowLimiter limiter) {
+        this.notifications = notifications;
+        this.alerts = alerts;
+        this.client = client;
+        this.policy = policy;
+        this.clock = clock;
+        this.json = json;
+        this.tx = new TransactionTemplate(txManager);
+        this.limiter = limiter;
+    }
+
+    @Scheduled(fixedDelayString = "${app.dispatcher.poll-ms:1000}")
+    void poll() {
+        try {
+            dispatchDue();
+        } catch (RuntimeException e) {
+            log.error("Dispatch pass failed", e);
+        }
+    }
+
+    /** One pass. Returns how many send attempts were made. */
+    public int dispatchDue() {
+        Instant now = clock.instant();
+        int reclaimed = notifications.reclaimExpiredLeases(now);
+        if (reclaimed > 0) {
+            log.warn("Reclaimed {} notification(s) whose dispatcher lease expired", reclaimed);
+        }
+        int attempted = 0;
+        List<Notification> due = notifications.findDue(now, PageRequest.of(0, BATCH));
+        for (Notification candidate : due) {
+            if (!limiter.tryAcquire()) {
+                break;
+            }
+            Instant claimedAt = clock.instant();
+            if (notifications.claim(candidate.getId(), claimedAt.plus(LEASE), claimedAt) == 0) {
+                continue; // someone else (or a manual action) got it first
+            }
+            attempted++;
+            deliver(candidate.getId());
+        }
+        return attempted;
+    }
+
+    private void deliver(String id) {
+        Notification n = notifications.findById(id).orElse(null);
+        if (n == null) {
+            return;
+        }
+        SendResult result;
+        try {
+            Map<String, Object> payload = json.readValue(n.getPayloadJson(), MAP);
+            OutboundMessage message = new OutboundMessage(n.getRecipient(), n.getChannel().name(),
+                    n.getTemplateKey(), payload);
+            result = client.send(message, n.getId(), null);
+        } catch (JsonProcessingException e) {
+            result = new SendResult.Permanent("stored payload is unreadable");
+        } catch (RuntimeException e) {
+            result = new SendResult.Retry(null, "unexpected error: " + e.getClass().getSimpleName());
+        }
+        SendResult outcome = result;
+        tx.executeWithoutResult(status -> apply(id, outcome));
+    }
+
+    private void apply(String id, SendResult result) {
+        Notification n = notifications.findById(id).orElseThrow();
+        Instant now = clock.instant();
+        int attempts = n.getAttempts() + 1;
+        n.setAttempts(attempts);
+        n.setLockedUntil(null);
+        n.setUpdatedAt(now);
+
+        if (result instanceof SendResult.Accepted accepted) {
+            n.setStatus(NotificationStatus.SENT);
+            n.setVendorMessageId(accepted.messageId());
+            n.setNextAttemptAt(null);
+            n.setLastError(null);
+            for (Alert alert : alerts.findByNotificationId(n.getId())) {
+                if (alert.getState() != AlertState.RESOLVED) {
+                    alert.setState(AlertState.RESOLVED);
+                }
+            }
+        } else if (result instanceof SendResult.Retry retry) {
+            n.setLastError(truncate(retry.reason()));
+            Optional<Instant> next = policy.nextAttemptAt(attempts, now, n.getCreatedAt(), retry.retryAfter(),
+                    random.nextDouble());
+            if (next.isPresent()) {
+                n.setStatus(NotificationStatus.PENDING);
+                n.setNextAttemptAt(next.get());
+            } else {
+                fail(n, now, "gave up after " + attempts + " attempt(s): " + retry.reason());
+            }
+        } else if (result instanceof SendResult.Permanent permanent) {
+            fail(n, now, permanent.reason());
+        }
+        notifications.save(n);
+    }
+
+    private void fail(Notification n, Instant now, String reason) {
+        n.setStatus(NotificationStatus.FAILED);
+        n.setNextAttemptAt(null);
+        n.setLastError(truncate(reason));
+        alerts.save(new Alert(n.getClaimId(), n.getId(), AlertType.DELIVERY_FAILED,
+                "Could not deliver the '" + statusOf(n) + "' update for " + n.getClaimId() + " to "
+                        + PiiMasker.mask(n.getRecipient()) + " (" + reason + "). Retry it or contact the customer.",
+                now));
+        log.warn("Notification {} for {} failed permanently: {}", n.getId(), n.getClaimId(), reason);
+    }
+
+    private String statusOf(Notification n) {
+        try {
+            Object status = json.readValue(n.getPayloadJson(), MAP).get("status");
+            return status == null ? "status" : status.toString();
+        } catch (JsonProcessingException e) {
+            return "status";
+        }
+    }
+
+    private static String truncate(String s) {
+        return s == null ? null : (s.length() > 900 ? s.substring(0, 900) : s);
+    }
+}
