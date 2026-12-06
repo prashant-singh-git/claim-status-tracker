@@ -10,11 +10,14 @@ import com.insuretech.claims.claims.ClaimStatusHistory;
 import com.insuretech.claims.config.AppProperties;
 import com.insuretech.claims.rules.LifecycleRules;
 import com.insuretech.claims.rules.StatusDef;
+import com.insuretech.claims.web.PiiMasker;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,6 +26,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class NotificationWriter {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationWriter.class);
 
     private final ContactResolver contacts;
     private final MessageTemplates templates;
@@ -75,9 +80,12 @@ public class NotificationWriter {
         }
         for (ContactResolver.ChannelTarget target : targets) {
             String body = templates.render(templateKey, target.channel(), vars);
-            notifications.save(new Notification(claim.getId(), history.getId(), nextSeq(claim, target.channel()),
+            Notification queued = notifications.save(new Notification(claim.getId(), history.getId(),
+                    nextSeq(claim, target.channel()),
                     target.channel(), target.recipient(), templateKey,
                     payload(claim, toStatus, note, trackingLink, body), NotificationStatus.PENDING, now));
+            log.info("Queued notification {} ({} to {}) for {}", queued.getId(), target.channel(),
+                    PiiMasker.mask(target.recipient()), claim.getId());
         }
     }
 

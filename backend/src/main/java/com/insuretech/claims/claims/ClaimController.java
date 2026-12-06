@@ -1,6 +1,7 @@
 package com.insuretech.claims.claims;
 
 import com.insuretech.claims.web.ActorRequiredException;
+import com.insuretech.claims.web.CorrelationIdFilter;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
@@ -38,17 +39,17 @@ public class ClaimController {
     public ClaimView changeStatus(
             @PathVariable String claimNumber,
             @Valid @RequestBody ChangeStatusRequest request,
-            @RequestHeader(value = "X-Adjuster-Id", required = false) String actor,
-            @RequestHeader(value = "X-Correlation-Id", required = false) String correlationId) {
-        return service.changeStatus(claimNumber, request, ActorRequiredException.require(actor), correlationId);
+            @RequestHeader(value = "X-Adjuster-Id", required = false) String actor) {
+        return service.changeStatus(claimNumber, request, ActorRequiredException.require(actor),
+                CorrelationIdFilter.current());
     }
 
     @PostMapping
     public ResponseEntity<ClaimView> create(
             @Valid @RequestBody CreateClaimRequest request,
-            @RequestHeader(value = "X-Adjuster-Id", required = false) String actor,
-            @RequestHeader(value = "X-Correlation-Id", required = false) String correlationId) {
-        ClaimView view = service.create(request, ActorRequiredException.require(actor), correlationId);
+            @RequestHeader(value = "X-Adjuster-Id", required = false) String actor) {
+        ClaimView view = service.create(request, ActorRequiredException.require(actor),
+                CorrelationIdFilter.current());
         return ResponseEntity.created(URI.create("/api/claims/" + view.claimNumber())).body(view);
     }
 }

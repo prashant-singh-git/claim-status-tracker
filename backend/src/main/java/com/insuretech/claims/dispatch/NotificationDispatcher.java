@@ -7,9 +7,12 @@ import com.insuretech.claims.alerts.Alert;
 import com.insuretech.claims.alerts.AlertRepository;
 import com.insuretech.claims.alerts.AlertState;
 import com.insuretech.claims.alerts.AlertType;
+import com.insuretech.claims.claims.ClaimStatusHistory;
+import com.insuretech.claims.claims.ClaimStatusHistoryRepository;
 import com.insuretech.claims.notify.Notification;
 import com.insuretech.claims.notify.NotificationRepository;
 import com.insuretech.claims.notify.NotificationStatus;
+import com.insuretech.claims.web.CorrelationIdFilter;
 import com.insuretech.claims.web.PiiMasker;
 import java.time.Clock;
 import java.time.Duration;
@@ -18,8 +21,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -42,6 +47,7 @@ public class NotificationDispatcher {
 
     private final NotificationRepository notifications;
     private final AlertRepository alerts;
+    private final ClaimStatusHistoryRepository history;
     private final MessagingClient client;
     private final RetryPolicy policy;
     private final Clock clock;
@@ -51,10 +57,12 @@ public class NotificationDispatcher {
     private final Random random = new Random();
 
     public NotificationDispatcher(NotificationRepository notifications, AlertRepository alerts,
+                                  ClaimStatusHistoryRepository history,
                                   MessagingClient client, RetryPolicy policy, Clock clock, ObjectMapper json,
                                   PlatformTransactionManager txManager, SlidingWindowLimiter limiter) {
         this.notifications = notifications;
         this.alerts = alerts;
+        this.history = history;
         this.client = client;
         this.policy = policy;
         this.clock = clock;
@@ -100,19 +108,32 @@ public class NotificationDispatcher {
         if (n == null) {
             return;
         }
-        SendResult result;
+        // Work on behalf of the request that caused this notification: same id in our logs and at the vendor.
+        String correlationId = correlationIdFor(n);
+        MDC.put(CorrelationIdFilter.MDC_KEY, correlationId);
         try {
-            Map<String, Object> payload = json.readValue(n.getPayloadJson(), MAP);
-            OutboundMessage message = new OutboundMessage(n.getRecipient(), n.getChannel().name(),
-                    n.getTemplateKey(), payload);
-            result = client.send(message, n.getId(), null);
-        } catch (JsonProcessingException e) {
-            result = new SendResult.Permanent("stored payload is unreadable");
-        } catch (RuntimeException e) {
-            result = new SendResult.Retry(null, "unexpected error: " + e.getClass().getSimpleName());
+            SendResult result;
+            try {
+                Map<String, Object> payload = json.readValue(n.getPayloadJson(), MAP);
+                OutboundMessage message = new OutboundMessage(n.getRecipient(), n.getChannel().name(),
+                        n.getTemplateKey(), payload);
+                result = client.send(message, n.getId(), correlationId);
+            } catch (JsonProcessingException e) {
+                result = new SendResult.Permanent("stored payload is unreadable");
+            } catch (RuntimeException e) {
+                result = new SendResult.Retry(null, "unexpected error: " + e.getClass().getSimpleName());
+            }
+            SendResult outcome = result;
+            tx.executeWithoutResult(status -> apply(id, outcome));
+        } finally {
+            MDC.remove(CorrelationIdFilter.MDC_KEY);
         }
-        SendResult outcome = result;
-        tx.executeWithoutResult(status -> apply(id, outcome));
+    }
+
+    private String correlationIdFor(Notification n) {
+        String fromHistory = n.getHistoryId() == null ? null
+                : history.findById(n.getHistoryId()).map(ClaimStatusHistory::getCorrelationId).orElse(null);
+        return fromHistory != null && !fromHistory.isBlank() ? fromHistory : UUID.randomUUID().toString();
     }
 
     private void apply(String id, SendResult result) {
@@ -126,6 +147,8 @@ public class NotificationDispatcher {
         if (result instanceof SendResult.Accepted accepted) {
             n.setStatus(NotificationStatus.SENT);
             n.setVendorMessageId(accepted.messageId());
+            log.info("Notification {} ({} to {}) for {} sent, vendor message {}", n.getId(), n.getChannel(),
+                    PiiMasker.mask(n.getRecipient()), n.getClaimId(), accepted.messageId());
             n.setNextAttemptAt(null);
             n.setLastError(null);
             for (Alert alert : alerts.findByNotificationId(n.getId())) {
@@ -140,6 +163,8 @@ public class NotificationDispatcher {
             if (next.isPresent()) {
                 n.setStatus(NotificationStatus.PENDING);
                 n.setNextAttemptAt(next.get());
+                log.info("Notification {} for {} will be retried at {} after attempt {}: {}", n.getId(),
+                        n.getClaimId(), next.get(), attempts, retry.reason());
             } else {
                 fail(n, now, "gave up after " + attempts + " attempt(s): " + retry.reason());
             }
