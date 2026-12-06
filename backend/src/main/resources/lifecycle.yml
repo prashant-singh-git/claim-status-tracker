@@ -19,7 +19,7 @@ statuses:
   - code: Awaiting Documents
     displayName: Awaiting Documents
     customerMessage: "We need more information from you to continue."
-    nextSteps: "Please send the documents described below. We'll resume the review as soon as they arrive."
+    nextSteps: "Please send the documents we have asked for. We'll resume the review as soon as they arrive."
     terminal: false
   - code: Approved
     displayName: Approved
@@ -39,7 +39,7 @@ statuses:
   - code: Rejected
     displayName: Rejected
     customerMessage: "Your claim has been declined."
-    nextSteps: "The reason is shown below. If you disagree, please contact us."
+    nextSteps: "If you disagree with this decision, please contact us."
     terminal: true
 
 transitions:

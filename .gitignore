@@ -15,3 +15,6 @@ data/
 
 # Short scratch dir for the JDK unix-domain socket workaround (see README)
 .tmp/
+
+# run-all output
+logs/

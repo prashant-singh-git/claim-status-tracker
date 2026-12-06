@@ -1,0 +1,394 @@
+openapi: 3.0.3
+info:
+  title: Claim Status Tracker API
+  version: 1.0.0
+  description: |
+    Contract for the claims backend (port 8080). Three kinds of caller:
+
+    * the **adjuster app** (needs `X-Adjuster-Id` on every change),
+    * the **customer tracker** (only `/api/track/**`; the tracking code is the only credential, as authentication is out of scope for the brief),
+    * the **vendor**, which we call (second section below, `x-vendor-contract`).
+
+    **Ownership.** This API is owned by the claims backend squad. Consumers: adjuster-ui and tracker-ui (same repo today).
+
+    **Evolution rules.** Changes are additive within `/api/` (new optional request fields, new response fields, new
+    error codes). Clients must ignore unknown response fields. Anything breaking (removing or renaming a field,
+    changing a status code or an error `code`, changing what a field means) ships under a new path version
+    (`/api/v2/...`) and the old one stays until its consumers have moved. The customer-view key set
+    (`TrackView`) is pinned by a test, so adding a field to it is a deliberate, reviewed act.
+
+    **Errors** are always `{ "code": "...", "message": "...", "current": { ... }? }`. `code` is stable and meant for
+    programs; `message` is for people and may change.
+
+    **Correlation.** Send `X-Correlation-Id` (1-64 chars of `A-Z a-z 0-9 . _ -`) to follow a request through the logs;
+    one is generated if absent or unsafe. It is always echoed on the response and passed on to the vendor.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Claims
+  - name: Notifications
+  - name: Alerts
+  - name: Customer tracker
+paths:
+  /api/claims:
+    get:
+      tags: [Claims]
+      summary: List or search claims
+      parameters:
+        - name: q
+          in: query
+          description: Matches claim number or customer name, case-insensitive substring. Empty returns all.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Claims ordered by claim number.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ClaimSummary' }
+    post:
+      tags: [Claims]
+      summary: Add a claim
+      description: Starts in the initial status (Lodged) and queues an acknowledgement to the customer.
+      parameters:
+        - $ref: '#/components/parameters/Actor'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateClaimRequest' }
+      responses:
+        '201':
+          description: Created. `Location` points at the claim.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimView' }
+        '400': { $ref: '#/components/responses/ActorRequiredOrMalformed' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /api/claims/{claimNumber}:
+    get:
+      tags: [Claims]
+      summary: One claim with its history, notifications, alerts and the statuses it may move to next
+      parameters:
+        - $ref: '#/components/parameters/ClaimNumber'
+      responses:
+        '200':
+          description: The claim.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimView' }
+        '404':
+          description: No such claim (`CLAIM_NOT_FOUND`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/claims/{claimNumber}/status:
+    post:
+      tags: [Claims]
+      summary: Move a claim to a new status
+      description: |
+        The claim update, the audit row and the customer notifications are written in **one transaction**; nothing
+        is sent to the vendor inside this request. Optimistic concurrency: send the `version` you read. If someone
+        changed the claim since, the answer is `409` and `current` holds the claim as it is now.
+      parameters:
+        - $ref: '#/components/parameters/ClaimNumber'
+        - $ref: '#/components/parameters/Actor'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeStatusRequest' }
+      responses:
+        '200':
+          description: The updated claim (new `version`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimView' }
+        '400': { $ref: '#/components/responses/ActorRequiredOrMalformed' }
+        '404':
+          description: No such claim (`CLAIM_NOT_FOUND`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: Stale `version` (`VERSION_CONFLICT`). `current` is the claim as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: |
+            `INVALID_TRANSITION` (not allowed from the current status), `NOTE_REQUIRED` (the rule needs a
+            customer-facing note and it is missing or blank), `UNKNOWN_STATUS`, or `VALIDATION_FAILED` (for example
+            `version` missing).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/notifications/{id}/retry:
+    post:
+      tags: [Notifications]
+      summary: Put a FAILED notification back in the queue with a fresh attempt budget
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/Actor'
+      responses:
+        '200':
+          description: The notification, now PENDING with 0 attempts. Sending happens asynchronously.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationView' }
+        '400': { $ref: '#/components/responses/ActorRequiredOrMalformed' }
+        '404':
+          description: '`NOTIFICATION_NOT_FOUND`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`NOT_RETRYABLE`: only FAILED notifications can be retried.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/alerts:
+    get:
+      tags: [Alerts]
+      summary: Alerts by state (default OPEN)
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED], default: OPEN }
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AlertSummary' }
+  /api/alerts/{id}/acknowledge:
+    post:
+      tags: [Alerts]
+      summary: Mark an alert as seen by this adjuster
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/Actor'
+      responses:
+        '200':
+          description: The alert, ACKNOWLEDGED with `acknowledgedBy` set. Idempotent.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertSummary' }
+        '400': { $ref: '#/components/responses/ActorRequiredOrMalformed' }
+        '404':
+          description: '`ALERT_NOT_FOUND`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/track/{code}:
+    get:
+      tags: [Customer tracker]
+      summary: What a customer may see about their claim
+      description: First name only. No adjuster, version, contact details or alerts.
+      parameters:
+        - $ref: '#/components/parameters/TrackingCode'
+      responses:
+        '200':
+          description: The customer view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackView' }
+        '404':
+          description: Unknown code (`TRACKING_CODE_NOT_FOUND`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/track/{code}/events:
+    get:
+      tags: [Customer tracker]
+      summary: Live "something changed" signal (Server-Sent Events)
+      description: |
+        Emits `event: ready` once on connect and `event: changed` after a status change for this claim **commits**
+        (a rolled-back change emits nothing). The events carry no data: re-fetch `/api/track/{code}`. A client that
+        loses the stream should poll (the bundled tracker polls every 30 s) and reconnect.
+      parameters:
+        - $ref: '#/components/parameters/TrackingCode'
+      responses:
+        '200':
+          description: An open event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '404':
+          description: Unknown code. Plain JSON error, never an open stream.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+components:
+  parameters:
+    Actor:
+      name: X-Adjuster-Id
+      in: header
+      required: true
+      description: Who is making the change; recorded in the audit trail. Authentication is out of scope, so this is trusted as given.
+      schema: { type: string }
+    ClaimNumber:
+      name: claimNumber
+      in: path
+      required: true
+      schema: { type: string, example: CLM-1001 }
+    TrackingCode:
+      name: code
+      in: path
+      required: true
+      description: 12 characters, base32 (`A-Z`, `2-7`), generated with a secure random source.
+      schema: { type: string, example: QYJZNGOPX3IZ }
+  responses:
+    ActorRequiredOrMalformed:
+      description: '`ACTOR_REQUIRED` (header missing or blank) or `MALFORMED_REQUEST` (body is not valid JSON).'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Validation:
+      description: '`VALIDATION_FAILED`; the message lists the offending fields.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: VERSION_CONFLICT }
+        message: { type: string }
+        current:
+          description: Only on `VERSION_CONFLICT`.
+          allOf: [ { $ref: '#/components/schemas/ClaimView' } ]
+    ClaimSummary:
+      type: object
+      properties:
+        claimNumber: { type: string }
+        customerName: { type: string }
+        status: { type: string }
+        openAlertCount: { type: integer, format: int64 }
+    CreateClaimRequest:
+      type: object
+      required: [customerName]
+      properties:
+        customerName: { type: string, minLength: 1 }
+        email: { type: string }
+        phone: { type: string, description: 'International format, e.g. +15550000001' }
+        emailOptIn: { type: boolean }
+        smsOptIn: { type: boolean }
+        description: { type: string }
+    ChangeStatusRequest:
+      type: object
+      required: [toStatus, version]
+      properties:
+        toStatus: { type: string, example: Under Assessment }
+        note:
+          type: string
+          description: Customer-facing. Required when the transition's rule says so (for example to Rejected or Awaiting Documents).
+        version: { type: integer, format: int64, description: The `version` of the claim you last read. }
+    ClaimView:
+      type: object
+      properties:
+        claimNumber: { type: string }
+        customerName: { type: string }
+        description: { type: string, nullable: true }
+        status: { type: string }
+        statusDisplay: { type: string }
+        version: { type: integer, format: int64 }
+        trackingCode: { type: string }
+        allowedNext:
+          type: array
+          description: The only statuses the claim may move to now. The UI offers nothing else.
+          items:
+            type: object
+            properties:
+              status: { type: string }
+              requiresNote: { type: boolean }
+        history:
+          type: array
+          description: Newest first.
+          items:
+            type: object
+            properties:
+              fromStatus: { type: string, nullable: true }
+              toStatus: { type: string }
+              note: { type: string, nullable: true }
+              actor: { type: string }
+              at: { type: string, format: date-time }
+        notifications:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationView' }
+        alerts:
+          type: array
+          items: { $ref: '#/components/schemas/AlertView' }
+    NotificationView:
+      type: object
+      properties:
+        id: { type: string }
+        channel: { type: string, enum: [EMAIL, SMS, NONE] }
+        recipient: { type: string, nullable: true, description: Masked, for example `p***@example.com` or `***0001`. }
+        templateKey: { type: string }
+        status: { type: string, enum: [PENDING, IN_FLIGHT, SENT, FAILED, UNDELIVERABLE, DELIVERED, BOUNCED] }
+        attempts: { type: integer }
+        lastError: { type: string, nullable: true }
+        updatedAt: { type: string, format: date-time }
+    AlertView:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [NO_CONTACT, DELIVERY_FAILED] }
+        state: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
+        message: { type: string }
+        notificationId: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    AlertSummary:
+      allOf:
+        - $ref: '#/components/schemas/AlertView'
+        - type: object
+          properties:
+            claimNumber: { type: string }
+            acknowledgedBy: { type: string, nullable: true }
+    TrackView:
+      type: object
+      description: The complete, pinned set of fields a customer can see.
+      properties:
+        claimNumber: { type: string }
+        firstName: { type: string }
+        status: { type: string }
+        statusDisplay: { type: string }
+        message: { type: string, description: Plain-language description of the status. }
+        nextSteps: { type: string }
+        note: { type: string, nullable: true, description: The adjuster's customer-facing note on the latest change. }
+        terminal: { type: boolean }
+        timeline:
+          type: array
+          description: Oldest first.
+          items:
+            type: object
+            properties:
+              status: { type: string }
+              display: { type: string }
+              at: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+# ---------------------------------------------------------------------------------------------------------------
+# The vendor's side of the integration: the contract our adapter (`HttpVendorClient`) depends on and the stub
+# (`vendor-stub`, port 9090) implements. Kept here so both halves are reviewed against the same text.
+# ---------------------------------------------------------------------------------------------------------------
+x-vendor-contract:
+  endpoint: POST {vendorBaseUrl}/messages
+  request:
+    headers:
+      Idempotency-Key: |
+        The notification's id, identical on every retry of that notification. The vendor remembers keys for 24 h
+        and answers a repeat with the original result without sending again. Our retry budget (15 attempts or 12 h
+        from creation) is deliberately inside that window.
+      X-Correlation-Id: The correlation id of the request that caused the notification.
+    body: '{ "recipient": "...", "channel": "EMAIL|SMS", "template": "under-assessment", "payload": { "claimNumber", "status", "note", "trackingLink", "body" } }'
+  responses:
+    '202': 'Accepted: `{ "messageId": "..." }`. A 202 without a usable `messageId` is treated as a retry, never as sent.'
+    '429': 'Rate limited (vendor allows 5 requests/s). Honour `Retry-After` (seconds). We send at most 4/s.'
+    '503': Temporarily unavailable (the stub fails about 1 in 5). Retry with the same key.
+    '4xx other': Permanent: the notification is marked FAILED and an alert is raised.
