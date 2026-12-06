@@ -85,6 +85,7 @@ PostgreSQL with Flyway; `FOR UPDATE SKIP LOCKED` so several instances can drain 
 * Awaiting Documents exits only to Under Assessment, so a claim whose customer never replies has no automatic way out.
 * Adding claims is by form; bulk (CSV) import is not built.
 * No authentication (out of scope); the adjuster ID and the tracking code are trusted as given. No rate limiting on the tracker endpoints.
+* A manual retry more than 24 h after the original attempt can duplicate a message the vendor already accepted (its idempotency memory is 24 h).
 * No circuit breaker around the vendor; a long outage keeps retrying within the 12 h budget.
 * No delivery-receipt webhook, so `DELIVERED` and `BOUNCED` exist as statuses but are never set.
 * The tracker's list of steps is presentation config in `tracker-ui`, not driven by the rules file.

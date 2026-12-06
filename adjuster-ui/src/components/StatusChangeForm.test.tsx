@@ -100,4 +100,18 @@ describe('StatusChangeForm', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Cannot move from Lodged to Settled')
   })
+
+  it('aNoteTypedForOneStatus_isNeverSentWithAnother', async () => {
+    vi.mocked(api.changeStatus).mockResolvedValue(claimFixture({ status: 'Approved', version: 2 }))
+    render(<StatusChangeForm claim={underAssessment} onChanged={vi.fn()} />)
+    await choose('Rejected')
+    await userEvent.type(screen.getByLabelText(/sent to the customer/i), 'Policy excludes hail damage')
+
+    await choose('Approved') // changed their mind: the note field disappears
+
+    await userEvent.click(screen.getByRole('button', { name: /update status/i }))
+    expect(api.changeStatus).toHaveBeenCalledWith('CLM-1001', { toStatus: 'Approved', note: undefined, version: 1 })
+    await choose('Rejected')
+    expect(screen.getByLabelText(/sent to the customer/i)).toHaveValue('') // and it is not resurrected later
+  })
 })

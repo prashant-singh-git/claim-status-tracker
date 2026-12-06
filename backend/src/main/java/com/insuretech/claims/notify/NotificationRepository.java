@@ -59,7 +59,7 @@ public interface NotificationRepository extends JpaRepository<Notification, Stri
     @Query("""
             update Notification n
                set n.status = com.insuretech.claims.notify.NotificationStatus.PENDING,
-                   n.attempts = 0, n.nextAttemptAt = :now, n.lockedUntil = null, n.lastError = null,
+                   n.attempts = 0, n.nextAttemptAt = :now, n.lockedUntil = null, n.lastError = null, n.budgetStartedAt = :now,
                    n.updatedAt = :now
              where n.id = :id and n.status = com.insuretech.claims.notify.NotificationStatus.FAILED""")
     int requeueFailed(@Param("id") String id, @Param("now") Instant now);

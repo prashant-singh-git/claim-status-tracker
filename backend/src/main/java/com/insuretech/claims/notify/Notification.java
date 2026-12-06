@@ -29,7 +29,7 @@ public class Notification {
     private Channel channel;
     private String recipient;
     private String templateKey;
-    @Column(length = 4000)
+    @Column(length = 10000)
     private String payloadJson;
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -37,6 +37,8 @@ public class Notification {
     private int attempts;
     private Instant nextAttemptAt;
     private Instant lockedUntil;
+    /** Start of the retry budget: creation, or the last manual retry. */
+    private Instant budgetStartedAt;
     private String vendorMessageId;
     @Column(length = 1000)
     private String lastError;
@@ -60,6 +62,7 @@ public class Notification {
         this.status = status;
         this.nextAttemptAt = status == NotificationStatus.PENDING ? now : null;
         this.createdAt = now;
+        this.budgetStartedAt = now;
         this.updatedAt = now;
     }
 
@@ -85,6 +88,7 @@ public class Notification {
     public void setLastError(String lastError) { this.lastError = lastError; }
     public Instant getDeliveredAt() { return deliveredAt; }
     public void setDeliveredAt(Instant deliveredAt) { this.deliveredAt = deliveredAt; }
+    public Instant getBudgetStartedAt() { return budgetStartedAt == null ? createdAt : budgetStartedAt; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }

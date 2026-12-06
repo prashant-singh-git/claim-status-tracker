@@ -56,4 +56,13 @@ class RetryPolicyTest {
         assertThat(delayAfter(1, 0.999999)).isBetween(Duration.ofMillis(5900), Duration.ofMillis(6000));
         assertThat(delayAfter(5, 0.0)).isEqualTo(Duration.ofMillis(64_000)); // 80s * 0.8
     }
+
+    @Test
+    void retryAfter_isClampedToTheBudgetDeadline_andCannotOverflow() {
+        Instant next = policy.nextAttemptAt(1, T, T, Duration.ofSeconds(Long.MAX_VALUE / 4), 0.5).orElseThrow();
+        assertThat(next).isEqualTo(T.plus(Duration.ofHours(12)));
+        Instant late = T.plus(Duration.ofHours(11));
+        assertThat(policy.nextAttemptAt(1, late, T, Duration.ofDays(1), 0.5).orElseThrow())
+                .isEqualTo(T.plus(Duration.ofHours(12)));
+    }
 }

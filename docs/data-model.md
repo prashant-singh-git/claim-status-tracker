@@ -39,7 +39,7 @@ status_def 1 ──── * status_transition (from_status, to_status)      <- t
 | `channel` | `EMAIL`, `SMS`, `NONE` (no usable contact) |
 | `recipient`, `template_key`, `payload_json` | What to send. Recipient is stored in full (the vendor needs it) and masked everywhere it is shown or logged. |
 | `status` | `PENDING` -> `IN_FLIGHT` -> `SENT`, or -> `PENDING` again with a later `next_attempt_at`, or -> `FAILED`. `UNDELIVERABLE` is final. `DELIVERED` and `BOUNCED` are reserved for a delivery-receipt webhook (stretch goal, not built). |
-| `attempts`, `next_attempt_at`, `locked_until` | Retry state and the lease. `IN_FLIGHT` rows hold `locked_until = now + 30 s`; an expired lease is returned to `PENDING`, so a dispatcher that dies mid-send does not lose the message (the stable idempotency key makes the resend safe). |
+| `attempts`, `next_attempt_at`, `locked_until`, `budget_started_at` | Retry state, the lease, and the start of the 12 h retry budget (creation, or the last manual retry). `IN_FLIGHT` rows hold `locked_until = now + 30 s`; an expired lease is returned to `PENDING`, so a dispatcher that dies mid-send does not lose the message (the stable idempotency key makes the resend safe). |
 | `vendor_message_id`, `last_error`, `delivered_at`, `created_at`, `updated_at` | |
 
 Index `(status, next_attempt_at)` serves the dispatcher's "what is due" query.

@@ -273,12 +273,12 @@ components:
       type: object
       required: [customerName]
       properties:
-        customerName: { type: string, minLength: 1 }
-        email: { type: string }
-        phone: { type: string, description: 'International format, e.g. +15550000001' }
+        customerName: { type: string, minLength: 1, maxLength: 200 }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string, maxLength: 30, description: 'International format, e.g. +15550000001' }
         emailOptIn: { type: boolean }
         smsOptIn: { type: boolean }
-        description: { type: string }
+        description: { type: string, maxLength: 2000 }
     ChangeStatusRequest:
       type: object
       required: [toStatus, version]
@@ -286,6 +286,7 @@ components:
         toStatus: { type: string, example: Under Assessment }
         note:
           type: string
+          maxLength: 1000
           description: Customer-facing. Required when the transition's rule says so (for example to Rejected or Awaiting Documents).
         version: { type: integer, format: int64, description: The `version` of the claim you last read. }
     ClaimView:

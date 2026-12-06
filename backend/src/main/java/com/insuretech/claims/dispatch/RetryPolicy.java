@@ -47,8 +47,11 @@ public class RetryPolicy {
         double factor = 1 + jitter * (2 * jitterRandom - 1);
         Duration delay = Duration.ofMillis(Math.round(backoffMs * factor));
         if (retryAfter != null && retryAfter.compareTo(delay) > 0) {
-            delay = retryAfter;
+            delay = retryAfter.compareTo(budget) > 0 ? budget : retryAfter; // a hostile value must not overflow
         }
-        return Optional.of(now.plus(delay));
+        // never schedule past the budget: that is what keeps every retry inside the vendor's idempotency window
+        Instant deadline = createdAt.plus(budget);
+        Instant next = now.plus(delay);
+        return Optional.of(next.isAfter(deadline) ? deadline : next);
     }
 }

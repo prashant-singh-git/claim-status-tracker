@@ -46,10 +46,12 @@ class DispatcherTest {
         final List<Call> calls = new CopyOnWriteArrayList<>();
         final Deque<SendResult> script = new ArrayDeque<>();
         final AtomicInteger counter = new AtomicInteger();
+        volatile Runnable onSend; // lets a test change the world while a send is in flight
 
         void reset() {
             calls.clear();
             script.clear();
+            onSend = null;
         }
 
         void willReturn(SendResult... results) {
@@ -59,6 +61,9 @@ class DispatcherTest {
         @Override
         public SendResult send(OutboundMessage message, String idempotencyKey, String correlationId) {
             calls.add(new Call(message, idempotencyKey, correlationId));
+            if (onSend != null) {
+                onSend.run();
+            }
             SendResult next = script.pollFirst();
             return next != null ? next : new SendResult.Accepted("msg-" + counter.incrementAndGet());
         }
@@ -382,5 +387,61 @@ class DispatcherTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ALERT_NOT_FOUND"));
         mvc.perform(post("/api/alerts/nope/acknowledge")).andExpect(status().isBadRequest());
+    }
+
+    // ---- final review fixes ----
+
+    @Test
+    void hugeRetryAfter_isClampedInsideTheBudget_andNeverStrandsTheRow() throws Exception {
+        String claim = emailOnlyClaim();
+        client.willReturn(new SendResult.Retry(Duration.ofSeconds(Long.MAX_VALUE / 4), "rate limited (HTTP 429)"));
+
+        dispatcher.dispatchDue();
+
+        Notification n = reload(first(claim));
+        assertThat(n.getStatus()).isEqualTo(NotificationStatus.PENDING);
+        assertThat(n.getAttempts()).isEqualTo(1);
+        assertThat(n.getNextAttemptAt()).isBeforeOrEqualTo(n.getCreatedAt().plus(Duration.ofHours(12)));
+    }
+
+    @Test
+    void manualRetry_afterTheOriginalBudget_getsAFreshBudget() throws Exception {
+        String claim = emailOnlyClaim();
+        Notification n = first(claim);
+        n.setStatus(NotificationStatus.FAILED);
+        n.setNextAttemptAt(null);
+        n.setAttempts(15);
+        notifications.save(n);
+        clock.advance(Duration.ofHours(13));
+        mvc.perform(post("/api/notifications/" + n.getId() + "/retry").header("X-Adjuster-Id", "adj-1"))
+                .andExpect(status().isOk());
+        client.willReturn(new SendResult.Retry(null, "vendor error (HTTP 503)"));
+
+        dispatcher.dispatchDue();
+
+        assertThat(reload(n).getStatus()).as("one failed attempt must not exhaust a fresh budget")
+                .isEqualTo(NotificationStatus.PENDING);
+    }
+
+    @Test
+    void staleOutcome_fromADispatcherThatLostItsLease_isDiscarded() throws Exception {
+        String claim = emailOnlyClaim();
+        Notification n = first(claim);
+        // while our send is in flight another dispatcher takes over and finishes the same row
+        client.onSend = () -> {
+            Notification other = reload(n);
+            other.setStatus(NotificationStatus.SENT);
+            other.setVendorMessageId("other-dispatcher");
+            other.setLockedUntil(null);
+            notifications.save(other);
+        };
+        client.willReturn(new SendResult.Retry(null, "vendor error (HTTP 503)"));
+
+        dispatcher.dispatchDue();
+
+        Notification after = reload(n);
+        assertThat(after.getStatus()).isEqualTo(NotificationStatus.SENT);
+        assertThat(after.getVendorMessageId()).isEqualTo("other-dispatcher");
+        assertThat(after.getAttempts()).isZero();
     }
 }

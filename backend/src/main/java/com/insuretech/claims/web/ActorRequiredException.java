@@ -4,11 +4,11 @@ package com.insuretech.claims.web;
 public class ActorRequiredException extends RuntimeException {
 
     public ActorRequiredException() {
-        super("The X-Adjuster-Id header is required");
+        super("The X-Adjuster-Id header is required (1 to 100 characters)");
     }
 
     public static String require(String header) {
-        if (header == null || header.isBlank()) {
+        if (header == null || header.isBlank() || header.trim().length() > 100) {
             throw new ActorRequiredException();
         }
         return header.trim();

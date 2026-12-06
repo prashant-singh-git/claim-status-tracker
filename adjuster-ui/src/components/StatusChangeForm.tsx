@@ -23,7 +23,10 @@ export function StatusChangeForm({ claim, onChanged }: Props) {
 
   // After a conflict the claim is replaced: keep the typed note, drop a selection that is no longer allowed.
   useEffect(() => {
-    if (toStatus && !claim.allowedNext.some((n) => n.status === toStatus)) setToStatus('')
+    if (toStatus && !claim.allowedNext.some((n) => n.status === toStatus)) {
+      setToStatus('')
+      setNote('') // the note was written for a status that is no longer on offer
+    }
   }, [claim, toStatus])
 
   if (claim.allowedNext.length === 0) {
@@ -47,7 +50,7 @@ export function StatusChangeForm({ claim, onChanged }: Props) {
     try {
       const updated = await changeStatus(claim.claimNumber, {
         toStatus: selected.status,
-        note: trimmed || undefined,
+        note: selected.requiresNote ? trimmed || undefined : undefined, // a hidden note is never sent
         version: claim.version,
       })
       setToStatus('')
@@ -74,7 +77,16 @@ export function StatusChangeForm({ claim, onChanged }: Props) {
 
       <label>
         New status
-        <select value={toStatus} onChange={(e) => setToStatus(e.target.value)} disabled={pending}>
+        <select
+          value={toStatus}
+          onChange={(e) => {
+            const next = claim.allowedNext.find((n) => n.status === e.target.value)
+            setToStatus(e.target.value)
+            if (!next?.requiresNote) setNote('') // its field is about to disappear: drop what was typed
+            setNoteError(undefined)
+          }}
+          disabled={pending}
+        >
           <option value="">Choose a status…</option>
           {claim.allowedNext.map((n) => (
             <option key={n.status} value={n.status}>

@@ -25,6 +25,8 @@ Write the claim update, the audit row and the notification rows (the **outbox**)
 * **Message broker as the only record** (publish to Kafka/SQS from the request). Needs a dual write (database + broker) with the same atomicity problem, and a broker to operate for a take-home. Right direction at scale, see below.
 
 ## Consequences
+* A manual retry starts a fresh 12 h budget (`budget_started_at`), but the vendor only remembers idempotency keys for 24 h. Retrying a notification more than 24 h after an attempt the vendor may have accepted can therefore send a duplicate; the adjuster screen should warn about this (next step).
+* A send outcome is applied only if the dispatcher still holds the lease it took; a late outcome from a dispatcher whose lease expired is discarded, and any delay the vendor asks for (`Retry-After`) is clamped to the end of the budget.
 * Delivery is **at least once** toward the vendor and **effectively once** for the customer thanks to the idempotency key.
 * Notifications arrive seconds after the change, not synchronously. The adjuster screen shows each notification's state, so this is visible rather than hidden.
 * The outbox table needs retention and monitoring (a growing `PENDING` count is the alarm).

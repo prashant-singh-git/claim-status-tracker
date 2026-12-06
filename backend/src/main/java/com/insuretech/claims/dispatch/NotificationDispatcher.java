@@ -17,6 +17,7 @@ import com.insuretech.claims.web.PiiMasker;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -94,16 +95,18 @@ public class NotificationDispatcher {
                 break;
             }
             Instant claimedAt = clock.instant();
-            if (notifications.claim(candidate.getId(), claimedAt.plus(LEASE), claimedAt) == 0) {
+            // microseconds: that is all the database keeps, and the lease is compared for equality when the outcome is applied
+            Instant lease = claimedAt.plus(LEASE).truncatedTo(ChronoUnit.MICROS);
+            if (notifications.claim(candidate.getId(), lease, claimedAt) == 0) {
                 continue; // someone else (or a manual action) got it first
             }
             attempted++;
-            deliver(candidate.getId());
+            deliver(candidate.getId(), lease);
         }
         return attempted;
     }
 
-    private void deliver(String id) {
+    private void deliver(String id, Instant lease) {
         Notification n = notifications.findById(id).orElse(null);
         if (n == null) {
             return;
@@ -124,7 +127,19 @@ public class NotificationDispatcher {
                 result = new SendResult.Retry(null, "unexpected error: " + e.getClass().getSimpleName());
             }
             SendResult outcome = result;
-            tx.executeWithoutResult(status -> apply(id, outcome));
+            try {
+                tx.executeWithoutResult(status -> apply(id, outcome, lease));
+            } catch (RuntimeException e) {
+                // Recording the outcome failed. Count the attempt anyway, or the lease would expire and the same
+                // message would be re-sent every 30 s with no attempt ever counted and no alert raised.
+                log.error("Could not record the outcome of notification {}", id, e);
+                try {
+                    tx.executeWithoutResult(status -> apply(id,
+                            new SendResult.Retry(null, "could not record the outcome"), lease));
+                } catch (RuntimeException again) {
+                    log.error("Could not record a fallback outcome for notification {}", id, again);
+                }
+            }
         } finally {
             MDC.remove(CorrelationIdFilter.MDC_KEY);
         }
@@ -136,8 +151,13 @@ public class NotificationDispatcher {
         return fromHistory != null && !fromHistory.isBlank() ? fromHistory : UUID.randomUUID().toString();
     }
 
-    private void apply(String id, SendResult result) {
+    private void apply(String id, SendResult result, Instant lease) {
         Notification n = notifications.findById(id).orElseThrow();
+        if (n.getStatus() != NotificationStatus.IN_FLIGHT || !lease.equals(n.getLockedUntil())) {
+            // our lease expired and somebody else (another dispatcher, or an adjuster's retry) owns the row now
+            log.warn("Discarding a stale send outcome for notification {}", id);
+            return;
+        }
         Instant now = clock.instant();
         int attempts = n.getAttempts() + 1;
         n.setAttempts(attempts);
@@ -158,7 +178,7 @@ public class NotificationDispatcher {
             }
         } else if (result instanceof SendResult.Retry retry) {
             n.setLastError(truncate(retry.reason()));
-            Optional<Instant> next = policy.nextAttemptAt(attempts, now, n.getCreatedAt(), retry.retryAfter(),
+            Optional<Instant> next = policy.nextAttemptAt(attempts, now, n.getBudgetStartedAt(), retry.retryAfter(),
                     random.nextDouble());
             if (next.isPresent()) {
                 n.setStatus(NotificationStatus.PENDING);
