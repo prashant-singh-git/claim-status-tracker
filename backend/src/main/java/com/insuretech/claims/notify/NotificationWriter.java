@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.insuretech.claims.alerts.Alert;
 import com.insuretech.claims.alerts.AlertRepository;
+import com.insuretech.claims.alerts.AlertState;
 import com.insuretech.claims.alerts.AlertType;
 import com.insuretech.claims.claims.Claim;
 import com.insuretech.claims.claims.ClaimStatusHistory;
@@ -73,6 +74,9 @@ public class NotificationWriter {
                     NotificationStatus.UNDELIVERABLE, now);
             n.setLastError("No valid contact details");
             notifications.save(n);
+            // the newest alert describes where the claim is now; earlier ones are about states it has left
+            alerts.findByClaimIdAndTypeAndState(claim.getId(), AlertType.NO_CONTACT, AlertState.OPEN)
+                    .forEach(old -> old.setState(AlertState.RESOLVED));
             alerts.save(new Alert(claim.getId(), n.getId(), AlertType.NO_CONTACT,
                     "No valid contact details for " + claim.getId() + "; the customer was not told the claim is now '"
                             + toStatus + "'.", now));

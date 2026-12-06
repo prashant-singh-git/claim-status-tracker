@@ -114,4 +114,29 @@ describe('StatusChangeForm', () => {
     await choose('Rejected')
     expect(screen.getByLabelText(/sent to the customer/i)).toHaveValue('') // and it is not resurrected later
   })
+
+  it('aMessageFromTheLastAttempt_clearsWhenTheAdjusterStartsSomethingElse', async () => {
+    vi.mocked(api.changeStatus).mockRejectedValue(
+      new api.ApiError(422, 'INVALID_TRANSITION', 'Cannot move from Lodged to Settled'),
+    )
+    render(<StatusChangeForm claim={underAssessment} onChanged={vi.fn()} />)
+    await choose('Approved')
+    await userEvent.click(screen.getByRole('button', { name: /update status/i }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    await choose('Awaiting Documents') // a new action: the old error is no longer relevant
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('theNoteErrorClearsAsSoonAsTheAdjusterTypesTheNote', async () => {
+    render(<StatusChangeForm claim={underAssessment} onChanged={vi.fn()} />)
+    await choose('Rejected')
+    await userEvent.click(screen.getByRole('button', { name: /update status/i }))
+    expect(await screen.findByText(/a note for the customer is required/i)).toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText(/sent to the customer/i), 'x')
+
+    expect(screen.queryByText(/a note for the customer is required/i)).not.toBeInTheDocument()
+  })
 })

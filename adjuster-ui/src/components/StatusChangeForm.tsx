@@ -84,6 +84,7 @@ export function StatusChangeForm({ claim, onChanged }: Props) {
             setToStatus(e.target.value)
             if (!next?.requiresNote) setNote('') // its field is about to disappear: drop what was typed
             setNoteError(undefined)
+            setBanner(undefined) // a new action: the last attempt's message no longer applies
           }}
           disabled={pending}
         >
@@ -102,7 +103,10 @@ export function StatusChangeForm({ claim, onChanged }: Props) {
             Sent to the customer (shown on their tracker and in the message)
             <textarea
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                setNote(e.target.value)
+                setNoteError(undefined)
+              }}
               disabled={pending}
               aria-invalid={noteError ? 'true' : 'false'}
               aria-describedby={noteError ? 'note-error' : undefined}

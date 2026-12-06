@@ -88,11 +88,11 @@ class OutboxWriteTest {
             assertThat(n.getChannel()).isEqualTo(Channel.NONE);
             assertThat(n.getRecipient()).isNull();
         });
-        List<Alert> open = alerts.findByClaimIdOrderByCreatedAtDesc(claim);
-        assertThat(open).hasSize(2).allSatisfy(a -> {
-            assertThat(a.getType()).isEqualTo(AlertType.NO_CONTACT);
-            assertThat(a.getState()).isEqualTo(AlertState.OPEN);
-        });
+        List<Alert> raised = alerts.findByClaimIdOrderByCreatedAtDesc(claim);
+        assertThat(raised).hasSize(2).allSatisfy(a -> assertThat(a.getType()).isEqualTo(AlertType.NO_CONTACT));
+        // only the newest is still open: the older one described a state the claim has left
+        assertThat(raised.stream().filter(a -> a.getState() == AlertState.OPEN)).singleElement()
+                .satisfies(a -> assertThat(a.getMessage()).contains("Under Assessment"));
 
         JsonNode view = api.view(claim);
         assertThat(view.get("alerts")).hasSize(2);
@@ -163,5 +163,19 @@ class OutboxWriteTest {
 
         String list = mvc.perform(get("/api/claims").param("q", claim)).andReturn().getResponse().getContentAsString();
         assertThat(json.readTree(list).get(0).get("openAlertCount").asLong()).isEqualTo(1);
+    }
+
+    @Test
+    void newNoContactAlert_supersedesOlderOpenOnesForTheSameClaim() throws Exception {
+        String claim = api.createWithoutContact();
+        api.move(claim, "Under Assessment");
+        api.move(claim, "Approved");
+
+        JsonNode view = api.view(claim);
+        java.util.List<JsonNode> open = new java.util.ArrayList<>();
+        view.get("alerts").forEach(a -> { if (a.get("state").asText().equals("OPEN")) open.add(a); });
+        assertThat(open).hasSize(1);
+        assertThat(open.get(0).get("message").asText()).contains("Approved");
+        assertThat(view.get("alerts")).as("older alerts are kept as history, resolved").hasSize(3);
     }
 }
