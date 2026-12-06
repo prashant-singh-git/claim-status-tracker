@@ -63,3 +63,10 @@ A running log, committed alongside the code. One entry per significant AI intera
 **Challenged:** The unit tests passed, but I asked for a real run of the packaged app. It would not start on this machine at all.
 **Overrode:** none.
 **AI mistake caught:** (1) The AI first blamed my temp folder path and tried `java.io.tmpdir`; that did not help. A standalone `Selector.open()` probe disproved it and showed the right property is `jdk.net.unixdomain.tmpdir` (a JDK 17 on Windows build 26300 quirk). The run scripts and README must carry that flag. (2) A "smoke test" that printed `000` for every call was almost read as a pass: it was a connection failure, not a result.
+
+### 08: Task 7, vendor client port and HTTP adapter  (2026-12-06, Claude Code)
+**Asked:** A `MessagingClient` interface the dispatcher depends on, plus an HTTP adapter that never throws and classifies every outcome (accepted, retry, permanent).
+**Accepted:** Sealed `SendResult` (Accepted / Retry / Permanent) so the dispatcher never touches HTTP details; the swap to the real vendor is one new class.
+**Challenged:** What to do with a `202` whose body is empty, malformed or has no usable `messageId`. Marking it sent would lose the notification if the vendor did not really take it; so it is a Retry, and the stable idempotency key makes the retry safe.
+**Overrode:** none.
+**AI mistake caught:** The tests use the JDK's built-in HTTP server, which hit the same Windows `Selector.open()` problem as the stub. Caught on the first run, fixed once in the parent pom (surefire `argLine`) instead of per test. Also, `Retry-After` can be an HTTP date; the adapter only trusts the seconds form and otherwise returns no hint, so the dispatcher uses its own backoff.

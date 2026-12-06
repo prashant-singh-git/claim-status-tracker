@@ -25,4 +25,16 @@
     <module>backend</module>
     <module>vendor-stub</module>
   </modules>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- JDK 17 on some Windows builds cannot open a Selector unless the AF_UNIX temp dir is a plain path. -->
+          <argLine>-Djdk.net.unixdomain.tmpdir=${project.build.directory}</argLine>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>
